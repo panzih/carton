@@ -118,7 +118,8 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     state: MainUiState,
     onSettingsChange: (AppSettings) -> Unit,
-    onBack: () -> Unit,
+    onAbout: () -> Unit,
+    onRecording: () -> Unit,
     onProbeVirtualDisplay: () -> Unit,
     /** 看副屏画面。手动切到副屏之后主屏会回桌面，用户就看不到 AI 在那块屏上干什么了 */
     onLookAtVd: () -> Unit,
@@ -138,9 +139,7 @@ fun SettingsScreen(
 
     AppScaffold(
         title = stringResource(R.string.settings_title),
-        subtitle = "改动即时保存，没有「保存」按钮",
-        onBack = onBack,
-        backLabel = stringResource(R.string.settings_back),
+        subtitle = "改动即时保存",
         snackbarHostState = snackbar,
     ) { innerPadding ->
         LazyColumn(
@@ -323,6 +322,28 @@ fun SettingsScreen(
                     onExportLogs = onExportLogs,
                     onDeleteLogs = onDeleteLogs,
                 )
+            }
+
+            item { SectionTitle(text = "应用") }
+            item {
+                GroupCard(modifier = Modifier.padding(horizontal = Space.lg)) {
+                    if (s.recordingEntry) {
+                        ActionRow(
+                            title = stringResource(R.string.drawer_recording),
+                            subtitle = "录制、检查并让 AI 学习可复用技能",
+                            badge = "Beta",
+                            showChevron = true,
+                            onClick = onRecording,
+                        )
+                        GroupDivider()
+                    }
+                    ActionRow(
+                        title = stringResource(R.string.drawer_about),
+                        subtitle = "版本 ${state.appVersion} · 项目地址与开源许可",
+                        showChevron = true,
+                        onClick = onAbout,
+                    )
+                }
             }
         }
     }

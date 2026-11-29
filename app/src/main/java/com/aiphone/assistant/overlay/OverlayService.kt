@@ -132,6 +132,8 @@ class OverlayService : Service() {
 
     /** 指标行：上下文占用百分比 */
     private lateinit var contextText: TextView
+    private var metricsView: View? = null
+    private var metricsExpanded = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -224,26 +226,7 @@ class OverlayService : Service() {
                 nm.createNotificationChannel(channel)
             }
 
-            val stopIntent = PendingIntent.getService(
-                this,
-                1,
-                Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-
-            val notification: Notification = Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("纸盒正在操作手机")
-                .setContentText("点通知里的「急停」可以随时停下")
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
-                .setOngoing(true)
-                .addAction(
-                    Notification.Action.Builder(
-                        null,
-                        "急停",
-                        stopIntent,
-                    ).build()
-                )
-                .build()
+            val notification = buildNotification()
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
@@ -265,6 +248,30 @@ class OverlayService : Service() {
             // MainActivity、与本服务解耦，无悬浮窗也能照常跑完（B1 闭环）。
             stopSelf()
         }
+    }
+
+    private fun buildNotification(current: String = "", step: Int = 0, maxSteps: Int = 0): Notification {
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val progress = if (step > 0) " · " + stepsLabel(step, maxSteps) else ""
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("纸盒正在操作手机" + progress)
+            .setContentText(current.ifBlank { "点通知里的「急停」可以随时停下" })
+            .setSmallIcon(R.drawable.ic_box_logo)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(null, "急停", stopIntent).build())
+            .build()
+    }
+
+    private fun updateNotification(current: String, step: Int, maxSteps: Int) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.notify(NOTIFICATION_ID, buildNotification(current, step, maxSteps)) }
+            .onFailure { android.util.Log.w(TAG, "更新任务通知失败：$it") }
     }
 
     // ------------------------------------------------------------------
@@ -386,6 +393,8 @@ class OverlayService : Service() {
         rippleView?.let { runCatching { wm.removeView(it) } }
         statusView = null
         rippleView = null
+        metricsView = null
+        metricsExpanded = false
     }
 
     private fun baseParams(
@@ -431,20 +440,26 @@ class OverlayService : Service() {
                 setColor(AgentPhase.IDLE.color)
             }
         }
-        phaseText = label(9f, "#99FFFFFF").apply {
+        phaseText = label(12f, "#D1FFFFFF").apply {
             text = AgentPhase.IDLE.label
             gravity = Gravity.END
         }
-        currentText = label(11.5f, "#FFFFFF").apply { text = "当前：准备中 …" }
-        nextText = label(10f, "#FFD54F").apply { text = "下一步：—" }
-        stepText = label(9.5f, "#B3FFFFFF").apply {
+        currentText = label(14f, "#FFFFFF").apply {
+            text = "当前：准备中 …"
+            maxLines = 2
+        }
+        nextText = label(13f, "#FFD54F").apply {
+            text = "下一步：—"
+            maxLines = 2
+        }
+        stepText = label(12f, "#D1FFFFFF").apply {
             text = "—"
             gravity = Gravity.END
         }
-        ttftText = label(9.5f, "#B3FFFFFF").apply { text = "TTFT —" }
-        hitText = label(9.5f, "#B3FFFFFF").apply { text = "命中 —" }
-        totalText = label(9.5f, "#B3FFFFFF").apply { text = "总量 —" }
-        contextText = label(9.5f, "#B3FFFFFF").apply { text = "上下文 —" }
+        ttftText = label(12f, "#D1FFFFFF").apply { text = "TTFT —" }
+        hitText = label(12f, "#D1FFFFFF").apply { text = "命中 —" }
+        totalText = label(12f, "#D1FFFFFF").apply { text = "总量 —" }
+        contextText = label(12f, "#D1FFFFFF").apply { text = "上下文 —" }
 
         // ① 当前在干什么（右边角落留一个小小的阶段字，颜色跟圆点一致）
         val currentRow = LinearLayout(this).apply {
@@ -453,6 +468,8 @@ class OverlayService : Service() {
             addView(phaseDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) })
             addView(currentText, LinearLayout.LayoutParams(0, -2, 1f))
             addView(phaseText, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            contentDescription = "任务状态，点击展开或收起技术指标"
+            setOnClickListener { toggleMetrics() }
         }
 
         // ② 下一步（黄色，给用户预判用 —— 觉得不对就在事情发生前按接管）
@@ -460,22 +477,24 @@ class OverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(nextText, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(16) })
+            addView(stepText, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(12) })
         }
 
         // ③ 三个键 + 步数
         val buttonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(buildSupplementButton(), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(buildTakeoverButton(), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
-            addView(buildBackgroundButton(), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
-            addView(stepText, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+            addView(buildSupplementButton(), LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(buildTakeoverButton(), LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(8) })
+            addView(buildBackgroundButton(), LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(8) })
         }
 
         // ④ 指标行：四格等分、各自左对齐
         val metricsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            metricsView = this
             addView(ttftText, LinearLayout.LayoutParams(0, -2, 1f))
             addView(hitText, LinearLayout.LayoutParams(0, -2, 1f))
             addView(totalText, LinearLayout.LayoutParams(0, -2, 1f))
@@ -488,18 +507,31 @@ class OverlayService : Service() {
                 // 和全应用同一套圆角（20dp = ui/design 的 Radius.xl）。
                 // 面板本身刻意**不跟随应用主题**：它浮在别人家界面上面，
                 // 只有"深底 + 白字"这一种配色在任何应用上都读得清。
-                cornerRadius = dp(20).toFloat()
+                cornerRadius = dp(24).toFloat()
                 // 90% 不透明的 #1B1B1B。不能写死不透明：窗口 alpha 0.85 时
                 // 有效遮挡会冲到 0.85，越过 Android 12+「不信任触摸」的 0.80 红线，
                 // AI 注入的点击会被系统整片丢弃。0.9 × 0.85 = 0.765，留在红线内。
                 setColor(Color.parseColor("#E61B1B1B"))
             }
-            setPadding(dp(14), dp(9), dp(14), dp(10))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             addView(currentRow, LinearLayout.LayoutParams(-1, -2))
             addView(nextRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
             addView(buttonRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             addView(metricsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
         }
+    }
+
+    private fun toggleMetrics() {
+        val view = statusView ?: return
+        val params = cardParams ?: return
+        metricsExpanded = !metricsExpanded
+        metricsView?.visibility = if (metricsExpanded) View.VISIBLE else View.GONE
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(params.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        params.height = view.measuredHeight
+        runCatching { wm.updateViewLayout(view, params) }
     }
 
     /**
@@ -513,10 +545,11 @@ class OverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
+                cornerRadius = dp(24).toFloat()
                 setColor(Color.parseColor(bgColor))
             }
-            setPadding(dp(6), dp(7), dp(6), dp(7))
+            minimumHeight = dp(48)
+            setPadding(dp(8), 0, dp(8), 0)
             addView(label, LinearLayout.LayoutParams(-1, -2))
             isClickable = true
             setOnClickListener {
@@ -531,7 +564,7 @@ class OverlayService : Service() {
     private fun buttonLabel(text: String): TextView = TextView(this).apply {
         this.text = text
         setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         gravity = Gravity.CENTER
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -581,7 +614,7 @@ class OverlayService : Service() {
     private fun buildTakeoverButton(): View {
         val label = buttonLabel("接管")
         takeoverLabel = label
-        val btn = actionButton(label, BTN_NORMAL) {
+        val btn = actionButton(label, BTN_DANGER) {
             if (OverlayBus.recordingMode) {
                 OverlayBus.requestRecordingStop()
                 label.text = "结束中 …"
@@ -778,6 +811,7 @@ class OverlayService : Service() {
 
     fun updateStatus(step: Int, maxSteps: Int, current: String, nextHint: String) {
         main.post {
+            updateNotification(current, step, maxSteps)
             if (statusView == null) return@post
             // 普通任务里「补充」要在（录制结束回到任务时它可能还是 GONE）
             supplementButton?.visibility = View.VISIBLE
@@ -794,6 +828,11 @@ class OverlayService : Service() {
             // "准备中 ..."，窗口就只有那么宽，之后写什么都撑不开。
             val view = statusView ?: return@post
             val params = cardParams ?: return@post
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(params.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            params.height = view.measuredHeight
             runCatching { wm.updateViewLayout(view, params) }
                 .onFailure { android.util.Log.w(TAG, "重新布局状态卡失败：$it") }
         }
@@ -887,6 +926,7 @@ class OverlayService : Service() {
 
         private const val BTN_PRIMARY = "#33FFFFFF"
         private const val BTN_NORMAL = "#1FFFFFFF"
+        private const val BTN_DANGER = "#99B3261E"
         private const val BTN_DISABLED = "#0FFFFFFF"
         private const val CHANNEL_ID = "aiphone_overlay"
         private const val NOTIFICATION_ID = 1001

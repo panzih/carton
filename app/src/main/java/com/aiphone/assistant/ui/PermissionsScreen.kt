@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aiphone.assistant.R
@@ -75,7 +78,6 @@ import com.aiphone.assistant.ui.design.Tone
 @Composable
 fun PermissionsScreen(
     state: MainUiState,
-    onBack: () -> Unit,
     onSettingsChange: (AppSettings) -> Unit,
     onGotoAccessibility: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
@@ -93,9 +95,7 @@ fun PermissionsScreen(
 
     AppScaffold(
         title = stringResource(R.string.permissions_title),
-        subtitle = "全应用唯一的权限申请入口",
-        onBack = onBack,
-        backLabel = stringResource(R.string.settings_back),
+        subtitle = "授权状态与操作方式",
         snackbarHostState = snackbar,
     ) { innerPadding ->
         LazyColumn(
@@ -258,18 +258,14 @@ private fun PermissionOverview(
     val granted = listOf(authorized, overlayGranted, notifGranted, exactAlarmGranted).count { it }
     val total = 4
     val allReady = granted == total
-    val shape = RoundedCornerShape(Radius.lg)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                if (allReady) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface,
-                shape,
-            )
-            .padding(Space.lg),
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (allReady) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
     ) {
+        Column(modifier = Modifier.padding(Space.lg)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = if (allReady) Icons.Filled.CheckCircle else Icons.Filled.Layers,
@@ -308,6 +304,7 @@ private fun PermissionOverview(
             trackColor = MaterialTheme.colorScheme.outlineVariant,
             strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
         )
+        }
     }
 }
 
@@ -356,7 +353,8 @@ private fun PermissionRow(
                 else -> AppButton(
                     text = actionText,
                     onClick = onAction,
-                    variant = ButtonVariant.Ghost,
+                    variant = ButtonVariant.Secondary,
+                    modifier = Modifier.testTag("permission_action_$title"),
                 )
             }
         },

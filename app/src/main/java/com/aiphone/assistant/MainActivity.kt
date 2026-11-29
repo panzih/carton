@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -54,6 +55,7 @@ import com.aiphone.assistant.log.AutoCapture
 import com.aiphone.assistant.log.CrashGuard
 import com.aiphone.assistant.log.LogExporter
 import com.aiphone.assistant.memory.Conversation
+import com.aiphone.assistant.memory.DistillResult
 import com.aiphone.assistant.memory.MemoryStore
 import com.aiphone.assistant.memory.MemoryWriter
 import com.aiphone.assistant.memory.Turn
@@ -76,6 +78,7 @@ import com.aiphone.assistant.shell.ShizukuBridge
 import com.aiphone.assistant.skill.SkillContext
 import com.aiphone.assistant.skill.SkillRegistry
 import com.aiphone.assistant.ui.AboutScreen
+import com.aiphone.assistant.ui.AppShell
 import com.aiphone.assistant.ui.AutoReturnOnForegroundEffect
 import com.aiphone.assistant.ui.LABEL_COMMAND
 import com.aiphone.assistant.ui.Screen
@@ -274,8 +277,8 @@ private fun AppRoot(
         ActivityResultContracts.RequestPermission()
     ) { /* 结果不影响任务能否跑 */ }
 
-    var screen by remember { mutableStateOf(Screen.CONTROL) }
-    var input by remember { mutableStateOf("") }
+    var screen by rememberSaveable { mutableStateOf(Screen.CONTROL) }
+    var input by rememberSaveable { mutableStateOf("") }
     var settings by remember { mutableStateOf(store.load()) }
     var isRunning by host.isRunningState
     var stopRequested by host.stopRequestedState
@@ -366,14 +369,6 @@ private fun AppRoot(
     /** Shizuku 是不是真的可用（「操作方式」里 ADB / Shizuku 能不能选，看它） */
     var shizukuReady by remember { mutableStateOf(false) }
 
-    /**
-     * 本次任务是从上下文里的第几轮开始的。
-     *
-     * 写记忆时只归纳**这一段任务自己产生**的轮次。不记这个的话，
-     * "不限"档下一条长对话会被反复整体归纳 —— 又贵，又会把前面任务的
-     * 内容重新总结一遍塞进记忆里。
-     */
-    var taskTurnStart by host.taskTurnStartState
     var progress by host.progressState
     var toast by remember { mutableStateOf<String?>(null) }
 
@@ -688,10 +683,7 @@ private fun AppRoot(
         logs.clear()
         // 模型那一侧也要归零，否则"新开一段上下文"只是界面上新开了
         modelHistory = emptyList()
-        // 还没并进历史的记忆也一并丢掉：它们属于上一段上下文
-        host.pendingMemoryTurns.clear()
-        host.memoryHistoryFlushed = false
-        // 建议也是上一段对话的产物，跟着一起清
+        // 建议是上一段对话的产物，跟着一起清
         suggestions = emptyList()
         modelFingerprints = emptyList()
         contextMemory = ""
@@ -908,6 +900,62 @@ private fun AppRoot(
     }
 
     /**
+     * 写一条记忆：先占一条「正在总结记忆…」，完成后原地改成结果。
+     *
+     * 归纳本身走 [Agent.summarizeMemory]（复用主对话上下文吃缓存），
+     * 这里只负责界面和把成功的记忆并进模型历史。
+     */
+    suspend fun summarizeMemory(
+        agent: Agent,
+        settings: AppSettings,
+        appContext: android.content.Context,
+    ) {
+        if (!settings.memoryEnabled) return
+
+        val logId = addLog(LogKind.THOUGHT, "正在总结记忆…", "记忆").id
+        val outcome = MemoryWriter.write(appContext) { existing ->
+            // 归纳调用抛异常也要落成"未写入"，让用户和日志都能看到原因
+            runCatching { agent.summarizeMemory(existing) }.getOrElse { e ->
+                DistillResult.GaveUp("归纳调用抛异常：${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        val text = when (outcome) {
+            is MemoryWriter.Outcome.Written -> "记忆总结完成：${outcome.title}"
+            is MemoryWriter.Outcome.NotWritten -> "记忆总结完成（未写入：${outcome.reason}）"
+        }
+        updateLog(logId, text, LogKind.THOUGHT, "记忆")
+
+        // 写成功的记忆**并进模型历史**，就像一条普通消息。
+        //
+        // 为什么不能只写文件：记忆文件只在"新开上下文"时注入系统提示词，
+        // 那之后这段对话里的模型就再也看不到新的记忆了。而刚归纳出来的东西，
+        // 往往正是下一句话要用的。
+        //
+        // 为什么追加在尾部是安全的：缓存按前缀逐字节匹配，末尾加一条不改动
+        // 任何已有字节，前面那段照常命中。**绝不能在中间插入或修改。**
+        //
+        // 为什么用 assistant 而不是 user：这不是用户说的话，标成 user 会让
+        // 模型以为是用户新下的指令。
+        if (outcome is MemoryWriter.Outcome.Written) {
+            modelHistory = modelHistory + ChatTurn(
+                ChatTurn.ASSISTANT,
+                "（记忆）${outcome.title}\n\n${outcome.body}".trim(),
+            )
+        }
+        // 无论成败都记一笔。记忆写不进去是用户看得见的事，必须留下可追查的痕迹。
+        // **要用 afterTask**：任务级 logger 在 `agent.run` 返回时就 close 了。
+        AppLog.afterTask(
+            when (outcome) {
+                is MemoryWriter.Outcome.Written -> "记忆已更新：${outcome.title}"
+                is MemoryWriter.Outcome.NotWritten -> "记忆未写入：${outcome.reason}"
+            },
+            "记忆",
+            if (outcome is MemoryWriter.Outcome.NotWritten) "W" else "I",
+        )
+        refreshStats()
+    }
+
+    /**
      * 跑一次 AI 操作任务。
      *
      * 这里是"把模型接进来"的那一层：拼 LlmClient → 建 Agent →
@@ -1007,33 +1055,11 @@ private fun AppRoot(
                         text,
                         label,
                     )
-                    // 同一条事件也进记忆语境（turn）。
+                    // 注意：这里**不再**往 conversation 里塞过程轮次。
                     //
-                    // **`logs` 是给眼睛看的，`Turn` 是给归纳器看的** —— 只记 logs
-                    // 的话，任务结束时归纳器手里只有「任务 + 结论」两句话，
-                    // 它要提炼的「常用应用 / 这台机器的坑 / 用户偏好」全在过程里，
-                    // 一条都看不到，只能编，或者被兜底逻辑把任务原文抄进记忆。
-                    //
-                    // 两类不收：
-                    //   RESULT  —— 只有「完成」和副屏提示；完成结论 onFinished
-                    //              本来就会单独记一条，收了就是两份。
-                    //   过程播报 —— 「正在请求模型 …」每步一条、零信息量，
-                    //              二十几步下来纯属灌水。
-                    val noise = text.startsWith("正在请求模型")
-                    if (kind != Agent.EventKind.RESULT && !noise) {
-                        conversation.add(
-                            Turn(
-                                when (kind) {
-                                    Agent.EventKind.ACTION -> Turn.Role.ACTION
-                                    Agent.EventKind.ERROR -> Turn.Role.ACTION
-                                    else -> Turn.Role.AI
-                                },
-                                // 带上 label（「第 3 步 · 动作」「做不了」…）：
-                                // 归纳器靠它看出"这一步为什么停"。
-                                text = if (label.isNullOrBlank()) text else "「$label」$text",
-                            )
-                        )
-                    }
+                    // 0.17.6 加它是因为归纳器只能读到「任务 + 结论」两句话；
+                    // 现在归纳直接复用本趟的 allHistory（过程本来就在里面，
+                    // 而且是原样的、不是压缩过的），这些副本成了纯负担。
                 }
 
                 override fun onProgress(step: Int, maxSteps: Int) {
@@ -1069,75 +1095,12 @@ private fun AppRoot(
                         )
                     }
 
-                    // 收尾卡之后再出现「正在总结记忆…」，像一条普通消息。
-                    // 放在这里而不是等上下文被清空 —— 任务刚结束时记录最新鲜，
-                    // 而且用户可能几个月都不手动清一次上下文。
-                    // 总结完成后同一条就地更新，不会再冒一条新消息。
-                    var memoryLogId: String? = null
-
-                    memorizeAfterTask(
-                        scope = scope,
-                        context = context.applicationContext,
-                        settings = settings,
-                        conversation = conversation,
-                        sinceTurn = taskTurnStart,
-                        llm = llm,
-                        onStart = {
-                            memoryLogId = addLog(
-                                LogKind.THOUGHT,
-                                "正在总结记忆…",
-                                "记忆",
-                            ).id
-                        },
-                        onDone = { outcome ->
-                            val id = memoryLogId
-                            if (id != null) {
-                                val text = when (outcome) {
-                                    is MemoryWriter.Outcome.Written ->
-                                        "记忆总结完成：${outcome.title}"
-
-                                    is MemoryWriter.Outcome.NotWritten ->
-                                        "记忆总结完成（未写入：${outcome.reason}）"
-                                }
-                                updateLog(id, text, LogKind.THOUGHT, "记忆")
-                            }
-                            // 写成功的记忆**并进模型历史**，就像一条普通消息。
-                            //
-                            // 为什么不能只写文件：记忆文件只在"新开上下文"时
-                            // 注入系统提示词，那之后这段对话里的模型就再也看不到
-                            // 新的记忆了 —— 要等用户清空上下文才生效。而用户
-                            // 刚被归纳出来的东西，往往正是下一句话要用的。
-                            //
-                            // 为什么追加在尾部是安全的：缓存按前缀逐字节匹配，
-                            // 在末尾加一条不会改动任何已有字节，前面那段的缓存
-                            // 照常命中。**绝不能在中间插入或修改。**
-                            //
-                            // 为什么用 assistant 而不是 user：这不是用户说的话，
-                            // 标成 user 会让模型以为是用户新下的指令。
-                            if (outcome is MemoryWriter.Outcome.Written) {
-                                val memoryTurn = ChatTurn(
-                                    ChatTurn.ASSISTANT,
-                                    "（记忆）${outcome.title}\n\n${outcome.body}".trim(),
-                                )
-                                // 先塞进共享槽，再由「历史已经写回没有」决定怎么接。
-                                //
-                                // **不能直接 `modelHistory += memoryTurn`**：
-                                // `onFinished` 是在 `agent.run()` 内部被调用的，
-                                // 而 run() 返回后还有一句 `modelHistory = finalHistory`
-                                // —— 直接追加会先被那一下整个覆盖掉。
-                                host.pendingMemoryTurns += memoryTurn
-                                // 历史已经写回过（任务早已结束，归纳只是慢）：
-                                // 这时候没人会再来接这批，当场追加即可。
-                                if (host.memoryHistoryFlushed) {
-                                    modelHistory = modelHistory + memoryTurn
-                                    host.pendingMemoryTurns.clear()
-                                }
-                                // 对话里也留一条，下次归纳知道"这条已经记过了"
-                                conversation.add(Turn(Turn.Role.AI, "（记忆）${outcome.title}"))
-                            }
-                            refreshStats()
-                        },
-                    )
+                    // 记忆归纳不在这里做。
+                    //
+                    // 它要复用 `allHistory`（吃前缀缓存），而 `onFinished` 是
+                    // 在 `agent.run()` 内部调用的 —— 那时历史还没最终定型，
+                    // run() 返回后还有一次整体赋值。所以统一挪到 run() 之后，
+                    // 和「下一步建议」一起跑。
                 }
 
                 override fun isStopRequested(): Boolean = stopRequested
@@ -1146,14 +1109,6 @@ private fun AppRoot(
 
         // 复评要用的那趟引用：run 之前就记下，任务失败也能复盘
         lastAgent = agent
-
-        // 这一趟新归纳出来的记忆。归纳是异步的（`onFinished` 里起，走 IO），
-        // 完成时刻不确定：可能早于 `agent.run()` 返回，也可能晚几秒。
-        // 用共享状态而不是局部变量，两个方向都能接住：
-        //   - 早于返回：下面赋值时一并接在末尾；
-        //   - 晚于返回：`onDone` 里发现历史已经写回，就直接追加。
-        host.pendingMemoryTurns.clear()
-        host.memoryHistoryFlushed = false
 
         val finalHistory = try {
             agent.run(task)
@@ -1168,27 +1123,22 @@ private fun AppRoot(
         }
         // 写回共享状态：**不能只在这里存一次** —— 上面那个 600ms 防抖的
         // 自动保存读的也是这个变量，不同步的话它会把旧值（空的）盖回来
-        //
-        // 记忆接在末尾：缓存按前缀逐字节匹配，尾部追加不会改动任何已有字节，
-        // 前面那段的缓存照常命中。下一次任务的第一条请求就带着它。
-        //
-        // 先取走待并的再清空：归纳若在这一刻之后才完成，会走另一条路
-        // （见 onDone 里的 memoryHistoryFlushed 判断）。
-        val memoryTurns = host.pendingMemoryTurns.toList()
-        host.pendingMemoryTurns.clear()
-        modelHistory = finalHistory + memoryTurns
-        host.memoryHistoryFlushed = true
+        modelHistory = finalHistory
         modelFingerprints = llm.fingerprintChain()
 
-        // 任务结束后问「接下来你可能想做什么」。
+        // 任务收尾后的两次追加调用：归纳记忆、问下一步建议。
         //
-        // **复用这一趟的 system + 全部历史**（`agent.suggestNext()`）：只在末尾
-        // 追加一条提问，前面几十轮全是缓存命中，增量只多这一条的钱。
-        // 早先这里自己起了套独立上下文（自己的 system、自己的提问），看着干净，
-        // 实际等于把整段历史按**未命中**价重算一遍 —— 那是笔冤枉钱。
+        // 两者都**复用这一趟的 system + 全部历史**（`agent.summarizeMemory` /
+        // `agent.suggestNext`），只在末尾追加一条提问 —— 前面几十轮全是缓存命中，
+        // 增量只多那一条提问的钱。早先各自起独立上下文，等于把整段历史按
+        // 未命中价重算。
         //
-        // 失败一律当"没有建议"：不弹错、不写日志，这只是锦上添花。
+        // 串行而不是并发：两次请求同时打同一个上游，免费车道很容易被限流。
+        // 失败一律静默（记忆会显示「未写入：…」，建议直接不显示），
+        // 它们是锦上添花，不该因为一次网络抖动打扰用户。
         scope.launch {
+            summarizeMemory(agent, settings, context.applicationContext)
+
             val r = runCatching { agent.suggestNext() }.getOrNull()
             val got = (r as? LlmResult.Ok)?.text?.let { SuggestionProvider.parse(it) }.orEmpty()
             // 期间又开了新任务就别再贴旧建议（submit 里已经清空过）
@@ -1432,8 +1382,6 @@ private fun AppRoot(
             )
         }
 
-        // 记住起点，任务结束时只归纳从这里往后的轮次
-        taskTurnStart = conversation.size
         // 用户已经自己决定下一步了，上一轮的建议作废
         suggestions = emptyList()
         conversation.add(Turn(Turn.Role.USER, task))
@@ -1818,6 +1766,13 @@ private fun AppRoot(
         toast = null
     }
 
+    AppShell(
+        selected = screen,
+        onNavigate = { destination ->
+            screen = destination
+            toast = null
+        },
+    ) {
     when (screen) {
         Screen.CONTROL -> MainScreen(
             state = MainUiState(
@@ -1846,7 +1801,6 @@ private fun AppRoot(
                 schedules = schedules,
                 exactAlarmGranted = exactAlarmGranted,
             ),
-            onSettingsClick = { screen = Screen.SETTINGS },
             onPermissionsClick = { screen = Screen.PERMISSIONS },
             onAboutClick = { screen = Screen.ABOUT },
             onInputChange = { input = it },
@@ -1896,9 +1850,7 @@ private fun AppRoot(
             },
             isPaused = isPaused,
             supplementTick = supplementTick,
-            onControlPhone = { screen = Screen.CONTROL },
             onRecording = { screen = Screen.RECORDING },
-            onSchedules = { screen = Screen.SCHEDULES },
             onNewConversation = { clearContext() },
         )
 
@@ -1924,7 +1876,6 @@ private fun AppRoot(
                 schedules = schedules,
                 exactAlarmGranted = exactAlarmGranted,
             ),
-            onBack = { screen = Screen.CONTROL },
             onAdd = { task, h, m, daily, vd -> addSchedule(task, h, m, daily, vd) },
             onToggle = { s, on -> toggleSchedule(s, on) },
             onDelete = { id -> deleteSchedule(id) },
@@ -1942,7 +1893,6 @@ private fun AppRoot(
                 exactAlarmGranted = exactAlarmGranted,
                 toast = toast,
             ),
-            onBack = { screen = Screen.CONTROL; toast = null },
             onSettingsChange = { next ->
                 settings = next
                 // 加密失败等保存警告要露出来，不能只写日志（ROADMAP §2）
@@ -2023,7 +1973,8 @@ private fun AppRoot(
                     )
                 }
             },
-            onBack = { screen = Screen.CONTROL; toast = null },
+            onAbout = { screen = Screen.ABOUT },
+            onRecording = { screen = Screen.RECORDING },
             onProbeVirtualDisplay = {
                 // 探针要逐个窗口读 root（跨进程同步调用），不能压在主线程上 ——
                 // 按钮点下去会直接卡住界面。扔 IO 线程，回来了再弹 toast。
@@ -2051,6 +2002,7 @@ private fun AppRoot(
             onBack = { screen = Screen.CONTROL },
         )
     }
+    }
 
     // 老版本用户可能已经开着免费通道，但没有确认过风险说明。
     // 启动时补一次：确认才继续用免费通道，否则切回自定义（不会静默继续发送）。
@@ -2069,82 +2021,6 @@ private fun AppRoot(
                 store.save(settings)
             },
         )
-    }
-}
-
-/**
- * 任务结束时写一条记忆。
- *
- * ## 为什么放在任务结束，而不是等上下文被清空
- *
- * 这时候记录最新鲜（界面细节、用户的原话都还在）。而且上下文什么时候
- * 重开由策略决定 —— "不限"那一档可能几天都不清一次，等它就永远学不到东西。
- *
- * ## 为什么要排队
- *
- * 写记忆要调一次模型，几秒钟。这期间用户完全可能又发了一条任务，
- * 那条结束时也会写 —— 两个写入同时进行会让**两条记录交错插进同一个
- * 文件**，markdown 结构就乱了。所以交给 [MemoryWriter] 排队。
- *
- * 成本是一次纯文字调用（不带图）。只在「开启记忆」打开时才做。
- */
-private fun memorizeAfterTask(
-    scope: kotlinx.coroutines.CoroutineScope,
-    context: android.content.Context,
-    settings: AppSettings,
-    conversation: Conversation,
-    sinceTurn: Int,
-    llm: LlmClient,
-    /** 确认这一轮真的会调模型之后才触发（开关关着 / 没轮次时不显示） */
-    onStart: () -> Unit = {},
-    onDone: (MemoryWriter.Outcome) -> Unit,
-) {
-    if (!settings.memoryEnabled) {
-        onDone(MemoryWriter.Outcome.NotWritten("记忆开关是关的"))
-        return
-    }
-    // 只归纳这一段任务自己产生的轮次。把整段上下文都喂进去的话，
-    // 之前任务的内容会被反复重新归纳 —— 既贵，又会让同一条认知
-    // 在记忆文件里越滚越多份
-    val turns = conversation.snapshot().drop(sinceTurn.coerceAtLeast(0))
-    if (turns.isEmpty()) {
-        onDone(MemoryWriter.Outcome.NotWritten("这段任务没有可归纳的轮次"))
-        return
-    }
-    onStart()
-    scope.launch {
-        // ⚠️ **必须切到 IO 线程。**
-        //
-        // LlmClient.chat 是同步阻塞的 HTTP 调用。这里原来直接在
-        // `scope.launch`（主线程）里调用它，结果是 Android 抛
-        // NetworkOnMainThreadException —— 被下面的 runCatching 吞成 null，
-        // 表现就是"记忆永远写不进去，而且日志里查不出原因"。
-        //
-        // Agent 里那次模型调用一直有 withContext(Dispatchers.IO) 包着，
-        // 所以正常任务不受影响；只有记忆归纳这条路径漏了。
-        val outcome = withContext(Dispatchers.IO) {
-            runCatching { MemoryWriter.write(context, llm, turns) }
-                .getOrElse { e ->
-                    // 异常也要落盘：这里用**应用日志**（logger 是任务级的，
-                    // 任务一结束就被 close 了，写它等于没写）
-                    MemoryWriter.Outcome.NotWritten(
-                        "归纳调用抛异常：${e.javaClass.simpleName}: ${e.message}"
-                    )
-                }
-        }
-        // 无论成败都记一笔。记忆写不进去是用户看得见的事，
-        // 必须留下可追查的痕迹 —— 而且**要用 afterTask**：
-        // 任务级 logger 在 `agent.run` 返回时就 close 了，写它等于写进黑洞。
-        val line = when (outcome) {
-            is MemoryWriter.Outcome.Written -> "记忆已更新：${outcome.title}"
-            is MemoryWriter.Outcome.NotWritten -> "记忆未写入：${outcome.reason}"
-        }
-        AppLog.afterTask(
-            line,
-            "记忆",
-            if (outcome is MemoryWriter.Outcome.NotWritten) "W" else "I",
-        )
-        onDone(outcome)
     }
 }
 

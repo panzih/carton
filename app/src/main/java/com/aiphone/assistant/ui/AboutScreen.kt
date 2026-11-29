@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +37,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import android.widget.Toast
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -194,22 +196,16 @@ fun AboutScreen(
  */
 @Composable
 private fun BrandCard(appVersion: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(Radius.lg)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.surface,
-                    )
-                ),
-                shape,
-            )
-            .padding(horizontal = Space.xl, vertical = Space.xxl),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+        ),
     ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.xxl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         Box(
             modifier = Modifier
                 .size(72.dp)
@@ -220,6 +216,7 @@ private fun BrandCard(appVersion: String, modifier: Modifier = Modifier) {
                 painter = painterResource(R.drawable.ic_box_logo),
                 contentDescription = null,
                 modifier = Modifier.size(52.dp),
+                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
             )
         }
         Spacer(Modifier.height(Space.md))
@@ -243,6 +240,7 @@ private fun BrandCard(appVersion: String, modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        }
     }
 }
 

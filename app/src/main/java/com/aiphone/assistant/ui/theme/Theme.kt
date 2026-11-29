@@ -16,36 +16,20 @@ import com.aiphone.assistant.ui.design.LightAccents
 import com.aiphone.assistant.ui.design.LocalAppAccents
 import com.aiphone.assistant.ui.design.Paper
 
-/**
- * 主题入口。
- *
- * 和 0.10.x 相比有两处变化，都是"统一视觉"的前提：
- *
- * 1. **不再跟随系统动态取色。** 界面主色如果跟着壁纸走，同一个软件在两台
- *    手机上就不是同一个软件，语义色还可能与壁纸撞色。品牌色固定成电光钴蓝。
- * 2. **容器色显式指定。** Material 自带的 surfaceContainer 是带紫调的灰，
- *    盖在暖纸画布上会发脏；这里把整条容器阶梯都对齐到同一套暖灰。
- *
- * 深浅色不是简单反相：画布用深灰不用纯黑（纯黑配白字在 OLED 上有光晕，
- * 卡片也会和画布糊在一起），前景色降饱和、提亮度，对比度按 WCAG AA 校过。
- */
 private val LightScheme: ColorScheme = lightColorScheme(
     primary = Paper.accent,
     onPrimary = Color.White,
     primaryContainer = Paper.accentSoft,
     onPrimaryContainer = Paper.accentDeep,
-    inversePrimary = Paper.accent,
-
+    inversePrimary = Ink.accent,
     secondary = Paper.inkSecondary,
     onSecondary = Color.White,
     secondaryContainer = Paper.sunken,
     onSecondaryContainer = Paper.ink,
-
     tertiary = Paper.info,
     onTertiary = Color.White,
     tertiaryContainer = Paper.infoSoft,
-    onTertiaryContainer = Paper.ink,
-
+    onTertiaryContainer = Paper.accentDeep,
     background = Paper.canvas,
     onBackground = Paper.ink,
     surface = Paper.surface,
@@ -53,45 +37,39 @@ private val LightScheme: ColorScheme = lightColorScheme(
     surfaceVariant = Paper.sunken,
     onSurfaceVariant = Paper.inkSecondary,
     surfaceTint = Paper.accent,
-
-    inverseSurface = Paper.ink,
-    inverseOnSurface = Paper.surface,
-
+    inverseSurface = Ink.sunken,
+    inverseOnSurface = Ink.ink,
     error = Paper.danger,
     onError = Color.White,
     errorContainer = Paper.dangerSoft,
-    onErrorContainer = Paper.danger,
-
+    onErrorContainer = Color(0xFF601410),
     outline = Paper.outlineStrong,
     outlineVariant = Paper.outline,
-    scrim = Color(0x99000000),
+    scrim = Color.Black,
 ).copy(
     surfaceBright = Paper.surface,
     surfaceDim = Paper.sunken,
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Paper.surface,
-    surfaceContainer = Paper.surface,
-    surfaceContainerHigh = Paper.surface,
-    surfaceContainerHighest = Paper.sunken,
+    surfaceContainerLow = Paper.canvas,
+    surfaceContainer = Paper.sunken,
+    surfaceContainerHigh = Color(0xFFE9EAEC),
+    surfaceContainerHighest = Paper.outline,
 )
 
 private val DarkScheme: ColorScheme = darkColorScheme(
     primary = Ink.accent,
-    onPrimary = Color(0xFF08101E),
+    onPrimary = Color(0xFF062E6F),
     primaryContainer = Ink.accentSoft,
     onPrimaryContainer = Ink.accentDeep,
-    inversePrimary = Ink.accent,
-
+    inversePrimary = Paper.accent,
     secondary = Ink.inkSecondary,
-    onSecondary = Color(0xFF14130F),
+    onSecondary = Color(0xFF303030),
     secondaryContainer = Ink.sunken,
     onSecondaryContainer = Ink.ink,
-
     tertiary = Ink.info,
-    onTertiary = Color(0xFF07151F),
+    onTertiary = Color(0xFF062E6F),
     tertiaryContainer = Ink.infoSoft,
-    onTertiaryContainer = Ink.ink,
-
+    onTertiaryContainer = Ink.accentDeep,
     background = Ink.canvas,
     onBackground = Ink.ink,
     surface = Ink.surface,
@@ -99,29 +77,25 @@ private val DarkScheme: ColorScheme = darkColorScheme(
     surfaceVariant = Ink.sunken,
     onSurfaceVariant = Ink.inkSecondary,
     surfaceTint = Ink.accent,
-
     inverseSurface = Ink.ink,
     inverseOnSurface = Ink.canvas,
-
     error = Ink.danger,
-    onError = Color(0xFF2A0F0B),
+    onError = Color(0xFF601410),
     errorContainer = Ink.dangerSoft,
-    onErrorContainer = Ink.danger,
-
+    onErrorContainer = Color(0xFFF9DEDC),
     outline = Ink.outlineStrong,
     outlineVariant = Ink.outline,
-    scrim = Color(0xCC000000),
+    scrim = Color.Black,
 ).copy(
-    surfaceBright = Ink.surface,
+    surfaceBright = Color(0xFF39393B),
     surfaceDim = Ink.canvas,
-    surfaceContainerLowest = Ink.canvas,
-    surfaceContainerLow = Ink.surface,
+    surfaceContainerLowest = Color(0xFF0E0E0F),
+    surfaceContainerLow = Color(0xFF1B1B1C),
     surfaceContainer = Ink.surface,
-    surfaceContainerHigh = Ink.surface,
+    surfaceContainerHigh = Color(0xFF282A2C),
     surfaceContainerHighest = Ink.sunken,
 )
 
-/** 语义扩展色（成功/警告/信息）。M3 配色表里没有这三个角色，见 [LocalAppAccents]。 */
 @Composable
 fun AiPhoneTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

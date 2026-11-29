@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aiphone.assistant.R
@@ -85,7 +87,6 @@ import com.aiphone.assistant.ui.design.interactiveSurface
 @Composable
 fun ScheduleScreen(
     state: MainUiState,
-    onBack: () -> Unit,
     onAdd: (task: String, hour: Int, minute: Int, daily: Boolean, onVirtualDisplay: Boolean) -> Unit,
     onToggle: (Schedule, Boolean) -> Unit,
     onDelete: (String) -> Unit,
@@ -131,8 +132,6 @@ fun ScheduleScreen(
     AppScaffold(
         title = stringResource(R.string.schedule_title),
         subtitle = "到点提醒你，你看着它执行",
-        onBack = onBack,
-        backLabel = stringResource(R.string.settings_back),
         snackbarHostState = snackbar,
     ) { innerPadding ->
         LazyColumn(
@@ -169,6 +168,7 @@ fun ScheduleScreen(
                             value = task,
                             onValueChange = { task = it },
                             label = stringResource(R.string.schedule_task_hint),
+                            modifier = Modifier.testTag("schedule_task_input"),
                             maxLines = 3,
                             singleLine = false,
                         )
@@ -216,7 +216,8 @@ fun ScheduleScreen(
                         icon = Icons.Filled.Add,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(Space.lg),
+                            .padding(Space.lg)
+                            .testTag("schedule_add"),
                     )
                 }
             }
@@ -269,14 +270,11 @@ fun ScheduleScreen(
 /** 新建任务里的时间行：大字时间 + 右侧「修改」提示 */
 @Composable
 private fun TimePickerRow(hour: Int, minute: Int, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(Radius.md))
-            .interactiveSurface(shape = RoundedCornerShape(Radius.md), onClick = onClick)
-            .padding(horizontal = Space.lg, vertical = Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         Icon(
             imageVector = Icons.Filled.Timer,
             contentDescription = null,
@@ -290,7 +288,8 @@ private fun TimePickerRow(hour: Int, minute: Int, onClick: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        StatusPill(text = "修改时间", tone = Tone.Info, dot = false)
+            StatusPill(text = "修改时间", tone = Tone.Info, dot = false)
+        }
     }
 }
 

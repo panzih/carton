@@ -2,6 +2,7 @@ package com.aiphone.assistant.browser
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,6 +16,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.util.TypedValue
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -187,25 +189,31 @@ class BrowserActivity : ComponentActivity() {
 
     @SuppressLint("SetTextI18n")
     private fun buildLayout(): View {
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        val canvas = Color.parseColor(if (night) "#131314" else "#F8F9FA")
+        val toolbar = Color.parseColor(if (night) "#1E1F20" else "#FFFFFF")
+        val secondaryText = Color.parseColor(if (night) "#C4C7C5" else "#5F6368")
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(canvas)
         }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), 0, dp(6), 0)
-            setBackgroundColor(Color.parseColor("#F2F2F2"))
+            setPadding(dp(4), 0, dp(4), 0)
+            setBackgroundColor(toolbar)
         }
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
 
         urlText = TextView(this).apply {
-            textSize = 12f
+            textSize = 14f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setTextColor(Color.parseColor("#555555"))
-            setPadding(dp(4), 0, dp(8), 0)
+            setTextColor(secondaryText)
+            setPadding(dp(8), 0, dp(8), 0)
             text = getString(R.string.browser_blank)
         }
         bar.addView(
@@ -227,7 +235,7 @@ class BrowserActivity : ComponentActivity() {
         bar.addView(close)
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(canvas)
             // 网页里的下载链接交给系统下载器。
             //
             // 不接这个回调的话，点 apk 链接 WebView 无从处理，表现是
@@ -300,9 +308,16 @@ class BrowserActivity : ComponentActivity() {
         textSize = 20f
         gravity = Gravity.CENTER
         contentDescription = desc
-        setTextColor(Color.parseColor("#333333"))
+        minWidth = dp(48)
+        minHeight = dp(48)
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        setTextColor(Color.parseColor(if (night) "#E3E3E3" else "#1F1F1F"))
         val pad = dp(12)
-        setPadding(pad, dp(4), pad, dp(4))
+        setPadding(pad, 0, pad, 0)
+        val ripple = TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
+        setBackgroundResource(ripple.resourceId)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()

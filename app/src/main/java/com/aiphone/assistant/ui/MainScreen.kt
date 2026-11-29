@@ -2,7 +2,6 @@ package com.aiphone.assistant.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +17,11 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,51 +33,56 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,252 +90,178 @@ import com.aiphone.assistant.R
 import com.aiphone.assistant.ui.design.AppAlertDialog
 import com.aiphone.assistant.ui.design.AppButton
 import com.aiphone.assistant.ui.design.AppTheme
-import com.aiphone.assistant.ui.design.Banner
 import com.aiphone.assistant.ui.design.ButtonVariant
-import com.aiphone.assistant.ui.design.IconBadge
 import com.aiphone.assistant.ui.design.Radius
-import com.aiphone.assistant.ui.design.SectionTitle
 import com.aiphone.assistant.ui.design.Size
 import com.aiphone.assistant.ui.design.Space
-import com.aiphone.assistant.ui.design.StatusPill
 import com.aiphone.assistant.ui.design.Tone
-import com.aiphone.assistant.ui.design.interactiveSurface
 import com.aiphone.assistant.voice.VoicePhase
-import kotlinx.coroutines.launch
 
-/**
- * 主界面：一屏只回答一个问题 ——「我把事说给它，它办得怎么样」。
- *
- * 这一版把首屏从"一张 logo + 一个输入框"改成了**可以立刻开始的入口**：
- * 没开无障碍时先把该开的权限摆在最上面，开好了就给几句可以直接点的示例。
- * 用户不需要先想"我该说点什么"，点一句就能看到 AI 怎么动。
- *
- * 视觉上的三层，从下往上：
- *
- *   顶栏   我是谁、现在用哪条通道、去哪
- *   对话   唯一的正文区，AI 说的话是正文，做的事是脚注
- *   输入栏 常驻在底部拇指区，运行中长出暂停/急停
- *
- * 配色和字号全部走 `ui.design` 的令牌，这一层不再出现任何裸颜色值。
- */
 @Composable
 fun MainScreen(
     state: MainUiState,
-    onSettingsClick: () -> Unit,
     onInputChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onVoiceClick: () -> Unit,
     onStop: () -> Unit,
     onPauseToggle: () -> Unit,
     isPaused: Boolean,
-    /** 悬浮窗按「补充」时主界面递增的时间戳；变化 = 把输入框亮起来等用户打字 */
     supplementTick: Long = 0L,
-    onControlPhone: () -> Unit,
     onRecording: () -> Unit,
-    onSchedules: () -> Unit,
     onNewConversation: () -> Unit,
     onPermissionsClick: () -> Unit,
     onAboutClick: () -> Unit,
 ) {
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     var showClearConfirm by remember { mutableStateOf(false) }
 
-    fun toggleDrawer() {
-        scope.launch {
-            if (drawerState.isClosed) drawerState.open() else drawerState.close()
-        }
-    }
-
-    fun closeDrawerThen(action: () -> Unit) {
-        action()
-        scope.launch { drawerState.close() }
-    }
-
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            AppDrawer(
-                useFreeModel = state.settings.useFreeModel,
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            MainTopBar(
+                state = state,
                 recordingEntry = state.settings.recordingEntry,
-                onControlPhone = { closeDrawerThen(onControlPhone) },
-                onRecording = { closeDrawerThen(onRecording) },
-                onSchedules = { closeDrawerThen(onSchedules) },
-                onPermissions = { closeDrawerThen(onPermissionsClick) },
-                onSettings = { closeDrawerThen(onSettingsClick) },
-                onAbout = { closeDrawerThen(onAboutClick) },
+                onNewConversation = { showClearConfirm = true },
+                onRecording = onRecording,
+                onAbout = onAboutClick,
             )
         },
-    ) {
-        Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                MainTopBar(
+        bottomBar = {
+            Composer(
+                value = state.input,
+                onValueChange = onInputChange,
+                onSubmit = onSubmit,
+                onVoiceClick = onVoiceClick,
+                voiceEnabled = state.settings.voiceInput,
+                voicePhase = state.voicePhase,
+                voiceSeconds = state.voiceSeconds,
+                voiceNotice = state.voiceNotice,
+                onStop = onStop,
+                onPauseToggle = onPauseToggle,
+                isRunning = state.isRunning,
+                isPaused = isPaused,
+                supplementTick = supplementTick,
+                runningHint = state.progress.ifBlank { stringResource(R.string.running_hint) },
+            )
+        },
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            val nothingToShow = state.logs.all { it.kind == LogKind.SYSTEM }
+            if (nothingToShow) {
+                Welcome(
                     state = state,
-                    onMenu = { toggleDrawer() },
-                    onNewConversation = { showClearConfirm = true },
-                    onSettings = onSettingsClick,
+                    onSuggestion = onInputChange,
+                    onPermissionsClick = onPermissionsClick,
                 )
-            },
-            bottomBar = {
-                Composer(
-                    value = state.input,
-                    onValueChange = onInputChange,
-                    onSubmit = onSubmit,
-                    onVoiceClick = onVoiceClick,
-                    voiceEnabled = state.settings.voiceInput,
-                    voicePhase = state.voicePhase,
-                    voiceSeconds = state.voiceSeconds,
-                    voiceNotice = state.voiceNotice,
-                    onStop = onStop,
-                    onPauseToggle = onPauseToggle,
-                    isRunning = state.isRunning,
-                    isPaused = isPaused,
-                    supplementTick = supplementTick,
-                    runningHint = state.progress.ifBlank { stringResource(R.string.running_hint) },
+            } else {
+                Conversation(
+                    state = state,
+                    onSuggestion = onInputChange,
+                    modifier = Modifier.fillMaxSize(),
                 )
-            },
-        ) { innerPadding ->
-            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                // 只有系统提示时仍然算"一片空白"。
-                //
-                // 原先是 `logs.isEmpty()`，但「清空并新开」会先 logs.clear()
-                // 再塞一条「上下文已清空」的系统消息 —— 于是这个条件永远不成立，
-                // 欢迎页实际上是死代码，只有全新安装那一瞬才看得到。
-                val nothingToShow = state.logs.all { it.kind == LogKind.SYSTEM }
-                if (nothingToShow) {
-                    Welcome(
-                        state = state,
-                        onSuggestion = onInputChange,
-                        onPermissionsClick = onPermissionsClick,
-                    )
-                } else {
-                    Conversation(
-                        state = state,
-                        onSuggestion = onInputChange,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
             }
         }
+    }
 
-        if (showClearConfirm) {
-            AppAlertDialog(
-                title = "新开对话",
-                body = "确定清空当前对话和操作记录、新开一段吗？此操作不可撤销。",
-                confirmText = "清空并新开",
-                confirmDestructive = true,
-                onConfirm = {
-                    showClearConfirm = false
-                    onNewConversation()
-                },
-                onDismiss = { showClearConfirm = false },
-            )
-        }
+    if (showClearConfirm) {
+        AppAlertDialog(
+            title = "新开对话",
+            body = "确定清空当前对话和操作记录、新开一段吗？此操作不可撤销。",
+            confirmText = "清空并新开",
+            confirmDestructive = true,
+            onConfirm = {
+                showClearConfirm = false
+                onNewConversation()
+            },
+            onDismiss = { showClearConfirm = false },
+        )
     }
 }
 
-// ======================================================================
-// 顶栏
-// ======================================================================
-
-/**
- * 顶栏：抽屉入口 + 品牌 + 当前通道 + 两个动作。
- *
- * 通道不再藏在设置页里 —— 用户随时得知道"这句话发给谁、要不要花钱"。
- * 权限没开时不在这里塞红字，留给下面的欢迎页说清楚。
- */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainTopBar(
     state: MainUiState,
-    onMenu: () -> Unit,
+    recordingEntry: Boolean,
     onNewConversation: () -> Unit,
-    onSettings: () -> Unit,
+    onRecording: () -> Unit,
+    onAbout: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.statusBars)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = Space.lg),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(Radius.sm))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.sm))
-                    .interactiveSurface(shape = RoundedCornerShape(Radius.sm), onClick = onMenu),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Menu,
-                    contentDescription = stringResource(R.string.drawer_open),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(Size.iconMd),
-                )
-            }
-            Spacer(Modifier.width(Space.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(Space.sm))
-                    StatusPill(
-                        text = if (state.settings.useFreeModel) "免费通道 Beta" else "自定义",
-                        tone = if (state.settings.useFreeModel) Tone.Positive else Tone.Neutral,
-                        dot = false,
-                    )
-                }
+    var menuOpen by remember { mutableStateOf(false) }
+    TopAppBar(
+        title = {
+            Column {
                 Text(
-                    text = state.settings.modelName.ifBlank { "还没选模型" },
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = buildString {
+                        append(if (state.settings.useFreeModel) "免费通道 Beta · " else "自定义模型 · ")
+                        append(state.settings.modelName.ifBlank { "还没选模型" })
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onNewConversation, enabled = state.logs.isNotEmpty()) {
-                Icon(
-                    imageVector = Icons.Filled.AddComment,
-                    contentDescription = "新开对话",
-                    tint = if (state.logs.isNotEmpty()) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                    },
-                    modifier = Modifier.size(Size.iconMd),
+        },
+        navigationIcon = {
+            Box(
+                modifier = Modifier.padding(start = Space.lg).size(36.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_box_logo),
+                    contentDescription = stringResource(R.string.main_logo_desc),
+                    modifier = Modifier.size(28.dp),
+                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
                 )
             }
-            IconButton(onClick = onSettings) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = stringResource(R.string.appbar_settings),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(Size.iconMd),
-                )
+        },
+        actions = {
+            IconButton(
+                onClick = onNewConversation,
+                enabled = state.logs.isNotEmpty(),
+                modifier = Modifier.testTag("new_conversation"),
+            ) {
+                Icon(Icons.Filled.AddComment, contentDescription = "新开对话")
             }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (recordingEntry) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.drawer_recording)) },
+                            leadingIcon = { Icon(Icons.Filled.FiberManualRecord, null) },
+                            onClick = {
+                                menuOpen = false
+                                onRecording()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.drawer_about)) },
+                        leadingIcon = { Icon(Icons.Filled.Info, null) },
+                        onClick = {
+                            menuOpen = false
+                            onAbout()
+                        },
+                    )
+                }
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+        ),
+    )
 }
 
-// ======================================================================
-// 欢迎页
-// ======================================================================
-
-/** 欢迎页上的示例。点一下只填进输入框，不自动发送 —— 发送必须是用户自己的动作。 */
 private val SUGGESTIONS = listOf(
-    "打开微信，给妈妈发一句「我到家了」",
+    "打开设置，看看还剩多少存储空间",
     "看看今天天气，顺便提醒我带伞",
     "把屏幕亮度调到最高",
 )
@@ -346,293 +274,106 @@ private fun Welcome(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = Space.xl,
-            end = Space.xl,
-            top = Space.xl,
-            bottom = Space.xxl,
-        ),
+        contentPadding = PaddingValues(Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.md),
     ) {
-        // 系统消息（「上下文已清空」这类）照样要看得见 —— 否则用户会以为
-        // 自己刚才那次清空没生效。它们只在这块空页上出现，所以放最上面。
         state.logs.filter { it.kind == LogKind.SYSTEM }.takeLast(2).forEach { entry ->
             item(key = "sys-${entry.id}") {
-                QuietLine(
-                    icon = Icons.Filled.Info,
-                    tone = Tone.Neutral,
-                    title = entry.label,
-                    body = entry.text,
-                )
+                QuietLine(Icons.Filled.Info, Tone.Neutral, entry.label, entry.text)
             }
         }
         item {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        RoundedCornerShape(Radius.md),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_box_logo),
-                    contentDescription = stringResource(R.string.main_logo_desc),
-                    modifier = Modifier.size(30.dp),
-                )
-            }
-            Spacer(Modifier.height(Space.xl))
-            Text(
-                text = "说一句话，",
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "剩下的交给它。",
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.height(Space.sm))
-            Text(
-                text = "AI 在你的手机上点、滑、输入，每一步都看得见。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(Space.xl))
-        }
-
-        if (!state.authorized) {
-            item {
-                Banner(
-                    text = "无障碍服务还没开。开了之后 AI 才能读屏幕、点按钮。",
-                    tone = Tone.Warning,
-                    action = {
-                        AppButton(
-                            text = "去开启",
-                            onClick = onPermissionsClick,
-                            variant = ButtonVariant.Ghost,
-                        )
-                    },
-                )
-                Spacer(Modifier.height(Space.lg))
-            }
-        }
-
-        item {
-            Text(
-                text = "试试这样说",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = Space.xs),
-            )
-        }
-        itemsIndexed(SUGGESTIONS) { index, text ->
-            SuggestionRow(index = index + 1, text = text, onClick = { onSuggestion(text) })
-            if (index != SUGGESTIONS.lastIndex) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        }
-    }
-}
-
-/** 示例指令：编号 + 一句话，不套卡片 —— 它读起来像一张可执行清单。 */
-@Composable
-private fun SuggestionRow(index: Int, text: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .interactiveSurface(shape = RoundedCornerShape(Radius.sm), onClick = onClick)
-            .padding(vertical = Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = index.toString().padStart(2, '0'),
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.width(Space.md))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.size(Size.iconSm),
-        )
-    }
-}
-
-// ======================================================================
-// 抽屉
-// ======================================================================
-
-/**
- * 侧边抽屉。
- *
- * 上面是"干活的地方"（操作手机 / 定时任务），下面是"看状态和改配置"
- * （权限 / 设置 / 关于）。中间用 `weight(1f)` 撑开 —— 空白是分组，
- * 没有它六个入口会连成一片。
- */
-@Composable
-private fun AppDrawer(
-    useFreeModel: Boolean,
-    recordingEntry: Boolean,
-    onControlPhone: () -> Unit,
-    onRecording: () -> Unit,
-    onSchedules: () -> Unit,
-    onPermissions: () -> Unit,
-    onSettings: () -> Unit,
-    onAbout: () -> Unit,
-) {
-    ModalDrawerSheet(
-        modifier = Modifier.width(304.dp),
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
-        drawerShape = RoundedCornerShape(topEnd = Radius.xl, bottomEnd = Radius.xl),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.statusBars))
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = Space.sm),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xl),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(Radius.sm)),
-                    contentAlignment = Alignment.Center,
+            Column(modifier = Modifier.padding(vertical = Space.lg)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.large,
                 ) {
                     Image(
                         painter = painterResource(R.drawable.ic_box_logo),
                         contentDescription = null,
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.padding(Space.md).size(40.dp),
+                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
                     )
                 }
-                Spacer(Modifier.width(Space.md))
-                Column {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = if (useFreeModel) "免费通道 Beta · 无需 Key" else "自定义模型",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            SectionTitle(text = "工作台", modifier = Modifier.padding(top = 0.dp))
-            DrawerItem(
-                icon = Icons.Filled.PhoneAndroid,
-                title = stringResource(R.string.drawer_control_phone),
-                onClick = onControlPhone,
-            )
-            if (recordingEntry) {
-                DrawerItem(
-                    icon = Icons.Filled.FiberManualRecord,
-                    title = stringResource(R.string.drawer_recording),
-                    onClick = onRecording,
+                Spacer(Modifier.height(Space.xl))
+                Text(
+                    text = "说一句话，剩下的交给它",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(Space.sm))
+                Text(
+                    text = "AI 在你的手机上点、滑、输入，每一步都看得见。",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            DrawerItem(
-                icon = Icons.Filled.Schedule,
-                title = stringResource(R.string.drawer_schedules),
-                onClick = onSchedules,
-            )
-
-            Spacer(Modifier.weight(1f))
-
-            SectionTitle(text = "配置")
-            DrawerItem(
-                icon = Icons.Filled.Lock,
-                title = stringResource(R.string.drawer_permissions),
-                onClick = onPermissions,
-            )
-            DrawerItem(
-                icon = Icons.Filled.Settings,
-                title = stringResource(R.string.drawer_settings),
-                onClick = onSettings,
-            )
-            DrawerItem(
-                icon = Icons.Filled.Info,
-                title = stringResource(R.string.drawer_about),
-                onClick = onAbout,
-            )
+        }
+        if (!state.authorized) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(Space.lg)) {
+                        Text(
+                            text = "先开启无障碍服务",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Spacer(Modifier.height(Space.xs))
+                        Text(
+                            text = "AI 需要它读取屏幕和点击按钮，授权后就能开始。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Spacer(Modifier.height(Space.md))
+                        AppButton(
+                            text = "去开启",
+                            onClick = onPermissionsClick,
+                            modifier = Modifier.testTag("open_permissions"),
+                        )
+                    }
+                }
+            }
+        }
+        item {
             Text(
-                text = "日志、截图和记忆默认只留在本机。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.padding(horizontal = Space.md, vertical = Space.lg),
+                text = "试试这样说",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = Space.sm),
+            )
+        }
+        items(SUGGESTIONS) { text ->
+            SuggestionRow(text = text, onClick = { onSuggestion(text) })
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(text: String, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(Space.md))
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
-/** 抽屉里的一项：图标 20dp、文字 16sp，行高 48dp */
-@Composable
-private fun DrawerItem(icon: ImageVector, title: String, onClick: () -> Unit, enabled: Boolean = true) {
-    val color = if (enabled) MaterialTheme.colorScheme.onSurface
-    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .interactiveSurface(
-                enabled = enabled,
-                shape = RoundedCornerShape(Radius.sm),
-                onClick = onClick,
-            )
-            .height(Size.touchTarget + 4.dp)
-            .padding(horizontal = Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (enabled) MaterialTheme.colorScheme.primary else color,
-            modifier = Modifier.size(Size.iconMd),
-        )
-        Spacer(Modifier.width(Space.md))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = color,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            modifier = Modifier.size(Size.iconSm),
-        )
-    }
-}
-
-// ======================================================================
-// 对话
-// ======================================================================
-
-/**
- * 中间那块对话。
- *
- * ## 为什么是倒着排的
- *
- * 列表用倒序布局（`reverseLayout` + `asReversed()`）：**下标 0 就是最新一条**，
- * 它贴着底部。这样"打开应用就停在最后一条"不需要任何滚动动作 —— 那是列表的
- * **初始位置**。
- *
- * 新消息永远是"从下面长出来"，不会把正在看的那几条往上挤走。
- */
 @Composable
 private fun Conversation(
     state: MainUiState,
@@ -641,13 +382,6 @@ private fun Conversation(
 ) {
     val logs = state.logs
     val listState = rememberLazyListState()
-
-    /**
-     * 用户是不是"停在最新一条上"。
-     *
-     * 倒序列表里最新一条的下标是 0，所以"它完整露着、没被下边缘切掉"
-     * 就等于"他还在底部"。
-     */
     val atTail by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -655,11 +389,6 @@ private fun Conversation(
             newest != null && newest.index == 0 && newest.offset >= info.viewportStartOffset
         }
     }
-
-    /**
-     * 组合阶段的一份快照。必须在这里取，不能留到 effect 里现读：
-     * 新消息的路径是"写进 logs → 重组 → 最后才排版"。
-     */
     val wasAtTail = atTail
 
     LaunchedEffect(logs.size) {
@@ -667,7 +396,6 @@ private fun Conversation(
             listState.animateScrollToItem(0)
         }
     }
-
     LaunchedEffect(state.isRunning) {
         if (state.isRunning && listState.layoutInfo.totalItemsCount > 0) {
             listState.scrollToItem(0)
@@ -678,97 +406,37 @@ private fun Conversation(
         state = listState,
         modifier = modifier,
         reverseLayout = true,
-        contentPadding = PaddingValues(
-            start = Space.lg,
-            end = Space.lg,
-            top = Space.md,
-            bottom = Space.lg,
-        ),
-        verticalArrangement = Arrangement.spacedBy(Space.xs),
+        contentPadding = PaddingValues(Space.lg),
+        verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
-        // 建议钉在**最底部**。
-        //
-        // 列表是 reverseLayout：下标 0 渲染在屏幕最下面。所以"视觉上最底下"
-        // ＝必须声明在 items 之前（而不是之后）—— 放在后面会跑到屏幕顶上去。
-        // 单独一块而不是塞进 logs：它不随时间增长，也不进对话历史。
         if (state.suggestions.isNotEmpty()) {
             item(key = "suggestions") {
-                SuggestionBlock(
-                    items = state.suggestions,
-                    onPick = { onSuggestion(it) },
-                )
+                SuggestionBlock(items = state.suggestions, onPick = onSuggestion)
             }
         }
-
         items(logs.asReversed(), key = { it.id }) { entry -> LogEntryRow(entry) }
     }
 }
 
-/**
- * 「接下来你可能想做什么」。
- *
- * 每条点一下就**填进输入框**，不直接发送 —— 用户多半想改两个字再发，
- * 直接跑掉反而要打断他。
- */
 @Composable
 private fun SuggestionBlock(items: List<String>, onPick: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = Space.md)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = Space.md),
+        verticalArrangement = Arrangement.spacedBy(Space.sm),
+    ) {
         Text(
             text = "接下来你可能想做什么",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = Space.xs),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
         )
-        items.forEachIndexed { i, text ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .interactiveSurface(
-                        shape = RoundedCornerShape(Radius.sm),
-                        onClick = { onPick(text) },
-                    )
-                    .padding(vertical = Space.sm, horizontal = Space.xs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${i + 1}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(Space.md))
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (i != items.lastIndex) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        }
+        items.forEach { text -> SuggestionRow(text = text, onClick = { onPick(text) }) }
     }
 }
 
-/** 用户那一侧的消息（手动指令 / 定时任务） */
 private val USER_SIDE_LABELS = setOf(LABEL_COMMAND, LABEL_SCHEDULE)
-
-/** 「第 3 步」「第 3 步 · 思考」「第 3 步 · 动作」这类标签不显示，底部进度已经报着 */
 private val ROUTINE_STEP_LABEL = Regex("^第 \\d+ 步( · (思考|动作))?$")
-
-/** 只带步数、没有别的话的标签，对应"正在请求模型 ..."这种过程播报 */
 private val STATUS_STEP_LABEL = Regex("^第 \\d+ 步$")
 
-/**
- * 一条对话记录。
- *
- * 按"谁在说话"分三类：
- *
- *   - AI 的话（THOUGHT）＝ 正文：小头像 + 一段字，不套气泡；
- *   - 动作 / 结果 / 系统消息 ＝ 一行小灰字，前面一个图标；
- *   - 用户自己发的话 ＝ 靠右的气泡，唯一有大面积底色的一块。
- */
 @Composable
 private fun LogEntryRow(entry: LogEntry) {
     val caption = entry.label?.takeIf { !ROUTINE_STEP_LABEL.matches(it) }
@@ -777,17 +445,8 @@ private fun LogEntryRow(entry: LogEntry) {
     when {
         caption != null && caption in USER_SIDE_LABELS ->
             CommandBubble(text = entry.text, caption = caption)
-
-        status -> QuietLine(
-            icon = Icons.Filled.Sync,
-            tone = Tone.Neutral,
-            title = null,
-            body = entry.text,
-        )
-
-        entry.kind == LogKind.THOUGHT ->
-            Narration(text = entry.text, caption = caption)
-
+        status -> QuietLine(Icons.Filled.Sync, Tone.Neutral, null, entry.text)
+        entry.kind == LogKind.THOUGHT -> Narration(entry.text, caption)
         else -> QuietLine(
             icon = when (entry.kind) {
                 LogKind.ACTION -> Icons.Filled.TouchApp
@@ -807,92 +466,74 @@ private fun LogEntryRow(entry: LogEntry) {
     }
 }
 
-/** AI 说的话：小头像 + 正文，顶多带一行小灰字的上标（"端侧处理"之类） */
 @Composable
 private fun Narration(text: String, caption: String?) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = if (caption != null) Space.md else Space.sm, bottom = Space.xxs),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.sm),
         verticalAlignment = Alignment.Top,
     ) {
-        IconBadge(
-            icon = Icons.Filled.AutoAwesome,
-            tone = Tone.Positive,
-            size = 28.dp,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-        Spacer(Modifier.width(Space.sm))
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = CircleShape,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(6.dp).size(Size.iconSm),
+            )
+        }
+        Spacer(Modifier.width(Space.md))
         Column(modifier = Modifier.weight(1f)) {
             if (caption != null) {
                 Text(
                     text = caption,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(Modifier.height(Space.xxs))
             }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Text(text = text, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
 
-/**
- * 一行小灰字（动作 / 结果 / 系统消息 / 报错）。
- *
- * [title] 有值时当小标题、正文另起一行；没有时并成一行 ——
- * 绝大多数动作只有一句话（"点击「搜索框」"），并排更紧凑。
- */
 @Composable
 private fun QuietLine(icon: ImageVector, tone: Tone, title: String?, body: String) {
-    val color = toneColor(tone)
+    val color = when (tone) {
+        Tone.Neutral -> MaterialTheme.colorScheme.onSurfaceVariant
+        Tone.Positive -> AppTheme.accents.success
+        Tone.Warning -> AppTheme.accents.warning
+        Tone.Negative -> MaterialTheme.colorScheme.error
+        Tone.Info -> MaterialTheme.colorScheme.primary
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 2.dp, top = 3.dp, bottom = 3.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
         verticalAlignment = Alignment.Top,
     ) {
-        IconBadge(icon = icon, tone = tone, size = 24.dp)
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.padding(top = 2.dp).size(Size.iconSm),
+        )
         Spacer(Modifier.width(Space.sm))
-        Column(modifier = Modifier.weight(1f).padding(top = 1.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
             if (title != null) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = color,
-                )
-                Spacer(Modifier.height(1.dp))
+                Text(text = title, style = MaterialTheme.typography.labelMedium, color = color)
             }
-            Text(text = body, style = MaterialTheme.typography.bodySmall, color = color)
+            Text(text = body, style = MaterialTheme.typography.bodyMedium, color = color)
         }
     }
 }
 
-@Composable
-private fun toneColor(tone: Tone): Color = when (tone) {
-    Tone.Neutral -> MaterialTheme.colorScheme.onSurfaceVariant
-    Tone.Positive -> AppTheme.accents.success
-    Tone.Warning -> AppTheme.accents.warning
-    Tone.Negative -> MaterialTheme.colorScheme.error
-    Tone.Info -> AppTheme.accents.info
-}
-
-/**
- * 用户发的那句话：靠右的气泡。
- *
- * 左边留一道固定空白，气泡**最大**只能长到那儿 —— 用
- * `weight(1f, fill = false)` 而不是写死最大宽度：短句子收着、
- * 长句子换行，屏幕变宽变窄都不用改数字。
- */
 @Composable
 private fun CommandBubble(text: String, caption: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = Space.sm, bottom = Space.xxs),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.sm),
         horizontalArrangement = Arrangement.End,
     ) {
-        Spacer(Modifier.width(56.dp))
+        Spacer(Modifier.width(48.dp))
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -904,14 +545,9 @@ private fun CommandBubble(text: String, caption: String) {
             ),
             modifier = Modifier.weight(1f, fill = false),
         ) {
-            Column(modifier = Modifier.padding(horizontal = Space.md, vertical = Space.sm)) {
-                // "指令"不用写出来（谁发的显而易见），定时任务要 —— 它是这条消息的来路
+            Column(modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.md)) {
                 if (caption != LABEL_COMMAND) {
-                    Text(
-                        text = caption,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                    )
+                    Text(text = caption, style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.height(Space.xxs))
                 }
                 Text(text = text, style = MaterialTheme.typography.bodyLarge)
@@ -920,19 +556,6 @@ private fun CommandBubble(text: String, caption: String) {
     }
 }
 
-// ======================================================================
-// 底部输入栏
-// ======================================================================
-
-/**
- * 底部输入栏。
- *
- * 三件事必须一直成立：
- *
- * 1. **输入框永远在**（哪怕正在跑）—— 暂停的意义就是边看边补一句话；
- * 2. **主操作在右下角拇指区**，并且只有 48dp 的一个圆，不抢正文；
- * 3. **运行/暂停/停止是三种不同的颜色**：主色"发"、中性"停一下"、危险色"结束"。
- */
 @Composable
 private fun Composer(
     value: String,
@@ -947,10 +570,9 @@ private fun Composer(
     onPauseToggle: () -> Unit,
     isRunning: Boolean,
     isPaused: Boolean,
-    supplementTick: Long = 0L,
+    supplementTick: Long,
     runningHint: String,
 ) {
-    // 悬浮窗按「补充」→ 主界面把光标放进输入框并弹起键盘。
     val inputFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(supplementTick) {
@@ -960,170 +582,92 @@ private fun Composer(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .windowInsetsPadding(WindowInsets.ime)
                 .windowInsetsPadding(WindowInsets.displayCutout),
         ) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // 语音状态条：正在听 / 正在识别 / 一次性错误。和运行状态带并列，
-            // 因为它俩可能同时发生（一边跑任务一边补充一句）。
             if (voicePhase != VoicePhase.IDLE || voiceNotice != null) {
-                VoiceStrip(
-                    phase = voicePhase,
-                    seconds = voiceSeconds,
-                    notice = voiceNotice,
-                )
+                VoiceStrip(voicePhase, voiceSeconds, voiceNotice)
             }
-
             if (isRunning) {
-                RunningStrip(
-                    isPaused = isPaused,
-                    hint = runningHint,
-                    onPauseToggle = onPauseToggle,
-                    onStop = onStop,
-                )
+                RunningStrip(isPaused, runningHint, onPauseToggle, onStop)
             }
-
             Row(
-                modifier = Modifier.padding(horizontal = Space.md, vertical = Space.sm),
+                modifier = Modifier.padding(horizontal = Space.md, vertical = Space.md),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    modifier = Modifier.weight(1f).focusRequester(inputFocus),
+                    modifier = Modifier.weight(1f).focusRequester(inputFocus).testTag("task_input"),
                     placeholder = {
                         Text(
-                            text = stringResource(
+                            stringResource(
                                 if (isRunning && isPaused) R.string.input_hint_paused
                                 else R.string.input_hint
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            )
                         )
                     },
                     maxLines = 4,
-                    shape = RoundedCornerShape(Radius.lg),
+                    shape = MaterialTheme.shapes.medium,
                     textStyle = MaterialTheme.typography.bodyLarge,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                        unfocusedBorderColor = Color.Transparent,
-                    ),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { onSubmit() }),
                 )
                 Spacer(Modifier.width(Space.sm))
                 if (voiceEnabled) {
-                    VoiceButton(phase = voicePhase, onClick = onVoiceClick)
+                    VoiceButton(voicePhase, onVoiceClick)
                     Spacer(Modifier.width(Space.sm))
                 }
                 if (!isRunning || isPaused) {
-                    ComposerAction(
+                    FilledIconButton(
                         onClick = onSubmit,
-                        icon = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = stringResource(R.string.input_send),
-                        container = if (value.isNotBlank()) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-                        },
-                        content = if (value.isNotBlank()) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        },
                         enabled = value.isNotBlank(),
-                    )
+                        modifier = Modifier.size(Size.touchTarget).testTag("send_task"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = stringResource(R.string.input_send),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/**
- * 输入栏上的方形动作键。
- *
- * 从圆形改成 12dp 圆角方块：和按钮、卡片共用一套几何。
- * 发送键在没输入内容时降透明度，而不是只剩一个"点不动"的实心块。
- */
 @Composable
-private fun ComposerAction(
-    onClick: () -> Unit,
-    icon: ImageVector,
-    contentDescription: String,
-    container: Color,
-    content: Color,
-    enabled: Boolean = true,
-    loading: Boolean = false,
-) {
-    Surface(
+private fun VoiceButton(phase: VoicePhase, onClick: () -> Unit) {
+    val recording = phase == VoicePhase.RECORDING
+    FilledTonalIconButton(
         onClick = onClick,
-        enabled = enabled && !loading,
-        shape = RoundedCornerShape(Radius.md),
-        color = container,
-        contentColor = content,
+        enabled = phase != VoicePhase.TRANSCRIBING,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = if (recording) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = if (recording) MaterialTheme.colorScheme.onError
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
         modifier = Modifier.size(Size.touchTarget),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = content,
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    modifier = Modifier.size(Size.iconMd),
-                )
-            }
+        if (phase == VoicePhase.TRANSCRIBING) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        } else {
+            Icon(
+                imageVector = if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
+                contentDescription = stringResource(
+                    if (recording) R.string.input_voice_stop else R.string.input_voice_start
+                ),
+            )
         }
     }
 }
 
-/**
- * 麦克风按钮。
- *
- * 三态用颜色区分，而不是换三个按钮：
- *   空闲     灰底麦克风
- *   录音中   红底停止键（再点一下结束）
- *   识别中   转圈，暂时点不动
- */
-@Composable
-private fun VoiceButton(phase: VoicePhase, onClick: () -> Unit) {
-    val recording = phase == VoicePhase.RECORDING
-    ComposerAction(
-        onClick = onClick,
-        icon = if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
-        contentDescription = stringResource(
-            if (recording) R.string.input_voice_stop else R.string.input_voice_start
-        ),
-        container = if (recording) MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.surfaceVariant,
-        content = if (recording) MaterialTheme.colorScheme.onError
-        else MaterialTheme.colorScheme.onSurfaceVariant,
-        enabled = phase != VoicePhase.TRANSCRIBING,
-        loading = phase == VoicePhase.TRANSCRIBING,
-    )
-}
-
-/**
- * 语音状态条：录音计时、识别中、一次性提示。
- *
- * 错误用红字停在输入框上方，而不是弹对话框 —— 语音识别失败大多改一下
- * Key/网络就能重试，打断整个界面反而碍事。提示由控制器在 8 秒后自动清掉。
- */
 @Composable
 private fun VoiceStrip(phase: VoicePhase, seconds: Int, notice: String?) {
     val recording = phase == VoicePhase.RECORDING
@@ -1132,31 +676,21 @@ private fun VoiceStrip(phase: VoicePhase, seconds: Int, notice: String?) {
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                if (recording) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-                else AppTheme.accents.sunken
+                if (recording) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh
             )
-            .padding(horizontal = Space.md, vertical = Space.sm),
+            .padding(horizontal = Space.lg, vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
             recording -> Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .background(MaterialTheme.colorScheme.error, CircleShape)
+                Modifier.size(8.dp).background(MaterialTheme.colorScheme.error, CircleShape)
             )
-
             transcribing -> CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary,
             )
-
-            else -> Icon(
-                imageVector = Icons.Filled.Mic,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(Size.iconSm),
-            )
+            else -> Icon(Icons.Filled.Mic, null, tint = MaterialTheme.colorScheme.error)
         }
         Spacer(Modifier.width(Space.sm))
         Text(
@@ -1165,28 +699,20 @@ private fun VoiceStrip(phase: VoicePhase, seconds: Int, notice: String?) {
                 transcribing -> "正在识别…"
                 else -> notice.orEmpty()
             },
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = if (!recording && !transcribing) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** 0:07、1:35 这种录音计时 */
 private fun voiceTime(total: Int): String {
     val safe = total.coerceAtLeast(0)
     return "${safe / 60}:" + (safe % 60).toString().padStart(2, '0')
 }
 
-/**
- * 运行中的一条状态带：进度 + 暂停 + 急停。
- *
- * 暂停和急停都用**带文字的胶囊**，不再只是两个圆图标 ——
- * "哪个是停一下、哪个是结束"是这一屏最不能猜错的事。
- */
 @Composable
 private fun RunningStrip(
     isPaused: Boolean,
@@ -1194,93 +720,65 @@ private fun RunningStrip(
     onPauseToggle: () -> Unit,
     onStop: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(AppTheme.accents.sunken),
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.xs),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
     ) {
-        // 顶部一条 2dp 的进度线：运行中是流动的主色，暂停时换成一条静的暗黄。
-        if (isPaused) {
-            Spacer(
-                Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(AppTheme.accents.warning.copy(alpha = 0.35f))
-            )
-        } else {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.Transparent,
-            )
-        }
-        Row(
-            modifier = Modifier.padding(horizontal = Space.md, vertical = Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isPaused) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(AppTheme.accents.warning, CircleShape)
-                )
-            } else {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
+        Column {
+            if (!isPaused) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.primary,
+                    trackColor = Color.Transparent,
                 )
             }
-            Spacer(Modifier.width(Space.sm))
-            Text(
-                text = if (isPaused) stringResource(R.string.running_paused_hint) else hint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(Space.sm))
-            RunAction(
-                icon = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                label = stringResource(if (isPaused) R.string.input_resume else R.string.input_pause),
-                onClick = onPauseToggle,
-            )
-            Spacer(Modifier.width(Space.xs))
-            RunAction(
-                icon = Icons.Filled.Stop,
-                label = stringResource(R.string.input_stop),
-                onClick = onStop,
-                danger = true,
-            )
+            Row(
+                modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = if (isPaused) Icons.Filled.Pause else Icons.Filled.Sync,
+                    contentDescription = null,
+                    tint = if (isPaused) AppTheme.accents.warning else MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(Space.sm))
+                Text(
+                    text = if (isPaused) stringResource(R.string.running_paused_hint) else hint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(Space.md),
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                FilledTonalButton(
+                    onClick = onPauseToggle,
+                    modifier = Modifier.weight(1f).testTag("pause_task"),
+                ) {
+                    Icon(
+                        imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        contentDescription = null,
+                    )
+                    Spacer(Modifier.width(Space.xs))
+                    Text(stringResource(if (isPaused) R.string.input_resume else R.string.input_pause))
+                }
+                Button(
+                    onClick = onStop,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.weight(1f).testTag("stop_task"),
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = null)
+                    Spacer(Modifier.width(Space.xs))
+                    Text(stringResource(R.string.input_stop))
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun RunAction(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    danger: Boolean = false,
-) {
-    val fg = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    val bg = if (danger) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface
-    Row(
-        modifier = Modifier
-            .height(34.dp)
-            .background(bg, RoundedCornerShape(Radius.pill))
-            .interactiveSurface(shape = RoundedCornerShape(Radius.pill), onClick = onClick)
-            .padding(horizontal = Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = fg,
-            modifier = Modifier.size(Size.iconSm),
-        )
-        Spacer(Modifier.width(Space.xxs))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = fg)
     }
 }

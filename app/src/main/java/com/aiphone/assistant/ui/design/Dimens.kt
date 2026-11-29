@@ -47,11 +47,11 @@ object Space {
  * 大圆角的"软"感收掉了：这是操作手机的工具，不是聊天玩具。
  */
 object Radius {
-    /** 8dp —— 聊天气泡的"尖角" */
-    val xs = 8.dp
+    /** 4dp —— Material 3 extra small */
+    val xs = 4.dp
 
-    /** 10dp —— 小标签、段内选中块、行内点击高亮 */
-    val sm = 10.dp
+    /** 8dp —— 小标签与行内选中块 */
+    val sm = 8.dp
 
     /** 12dp —— 按钮、输入框 */
     val md = 12.dp
@@ -59,8 +59,8 @@ object Radius {
     /** 16dp —— 卡片 */
     val lg = 16.dp
 
-    /** 22dp —— 对话框、底部输入容器 */
-    val xl = 22.dp
+    /** 28dp —— Material 3 对话框与大容器 */
+    val xl = 28.dp
 
     /** 胶囊 */
     val pill = 100.dp

@@ -42,6 +42,8 @@ import com.aiphone.assistant.llm.ChatTurn
 import com.aiphone.assistant.llm.LlmClient
 import com.aiphone.assistant.llm.LlmConfig
 import com.aiphone.assistant.llm.LlmResult
+import com.aiphone.assistant.memory.DistillResult
+import com.aiphone.assistant.memory.LlmDistiller
 import com.aiphone.assistant.log.RunLogger
 import com.aiphone.assistant.overlay.AgentPhase
 import com.aiphone.assistant.overlay.OverlayBus
@@ -680,6 +682,51 @@ internal class AgentSession(
                 shouldAbort = { isStopped() },
             )
         }
+    }
+
+    /**
+     * 写记忆前的归纳。
+     *
+     * 和 [review] / [suggestNext] 一样**复用系统提示词 + 全部历史**，只在末尾
+     * 追加一条提问 —— 这一趟的过程本来就完整地在历史里，前面几十轮还能全部
+     * 命中缓存。早先另起一套 system + 压缩过的 transcript，等于把整段上下文
+     * 按未命中价重算，而且 transcript 还是二手信息。
+     *
+     * @param existing 已有记忆全文，追加在提问后面（作为新增尾巴，不影响前缀）
+     */
+    suspend fun summarizeMemory(existing: String): DistillResult {
+        if (allHistory.isEmpty()) return DistillResult.GaveUp("没有可归纳的轮次")
+        val ask = buildString {
+            append(AgentPrompt.DISTILL_INSTRUCTION)
+            if (existing.isNotBlank()) {
+                appendLine()
+                appendLine()
+                appendLine("## 已经记住的内容（不要重复写）")
+                appendLine()
+                appendLine(existing.trim().take(MAX_EXISTING_CHARS))
+                appendLine()
+                appendLine("如果这次只是重复上面已有的内容，第一行只写「无」，不要凑字数。")
+                appendLine("如果能把这次的观察并进上面某一条（例如从「常用设置」变成")
+                appendLine("「常用设置和微信」），就把那条的完整新版本写出来。")
+            }
+        }
+        return when (val r = withContext(Dispatchers.IO) {
+            llm.chat(
+                system = systemPrompt.ifBlank {
+                    AgentPrompt.system(modelName = settings.modelName)
+                },
+                history = allHistory + ChatTurn(ChatTurn.USER, ask),
+                shouldAbort = { isStopped() },
+            )
+        }) {
+            is LlmResult.Fail -> DistillResult.GaveUp("模型调用失败：${r.message}")
+            is LlmResult.Ok -> LlmDistiller.parseDistill(r.text)
+        }
+    }
+
+    companion object {
+        /** 已有记忆塞进提问的上限（字符）。记忆本身另有上限，这里只防提问过长 */
+        private const val MAX_EXISTING_CHARS = 3000
     }
 
     /**

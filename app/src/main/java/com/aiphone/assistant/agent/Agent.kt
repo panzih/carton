@@ -7,6 +7,7 @@ import com.aiphone.assistant.llm.ChatTurn
 import com.aiphone.assistant.llm.LlmClient
 import com.aiphone.assistant.llm.LlmResult
 import com.aiphone.assistant.log.RunLogger
+import com.aiphone.assistant.memory.DistillResult
 import com.aiphone.assistant.skill.SkillRegistry
 import com.aiphone.assistant.touch.TouchAction
 import com.aiphone.assistant.touch.TouchKind
@@ -85,6 +86,10 @@ class Agent(
 
     /** 「接下来你可能想做什么」—— 复用本趟的 system + history，增量只多一条提问 */
     suspend fun suggestNext(): LlmResult = session.suggestNext()
+
+    /** 写记忆前的归纳 —— 同样复用本趟的 system + history */
+    suspend fun summarizeMemory(existing: String): DistillResult =
+        session.summarizeMemory(existing)
 
     fun openMirrorPage() = session.openMirrorPage()
 

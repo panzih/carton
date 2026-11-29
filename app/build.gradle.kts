@@ -100,8 +100,8 @@ android {
         applicationId = "com.aiphone.assistant"
         minSdk = 28          // Android 9，与 MAA-Meow 一致
         targetSdk = 35
-        versionCode = 100     // 0.17.10：建议改回复用主上下文，吃前缀缓存
-        versionName = "0.17.10"
+        versionCode = 101     // 0.17.11：记忆归纳也改回复用主上下文，吃前缀缓存
+        versionName = "0.17.11"
         // 设备冒烟测试：androidTest 用 AndroidJUnitRunner 跑
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -214,11 +214,14 @@ dependencies {
     implementation(libs.shizuku.provider)
 
     debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     // 本地单元测试：JUnit + Robolectric。Robolectric 提供真实 android.graphics.Rect，
     // 让坐标点击的命中测试 bounds.contains 能在 JVM 上真跑（否则是 stub）
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
 
     // 设备冒烟测试：需要真机/模拟器，不进入 CI 的 JVM 单测任务
     androidTestImplementation(libs.androidx.test.core)
