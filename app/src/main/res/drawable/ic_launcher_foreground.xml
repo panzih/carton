@@ -1,26 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  启动图标的前景层：把 ic_box_logo 往里收一圈再用。
+  启动图标的前景层：把 ic_box_logo 的几何缩到「安全圆」里再用。
 
   ## 为什么不能直接用 ic_box_logo
 
   自适应图标的前景是 108dp 画布，但**启动器只显示中间 72dp**，
   而且保证不裁的只有中间半径 33dp 的一个圆（安全圆）。
 
-  而 ic_box_logo 的立方体是照着 108dp 画满的：外轮廓顶点离中心 48dp，
-  比可见区半径 36dp 还大一圈。结果就是四个角全被遮罩切掉，
-  圆角/圆形启动器上看起来像"撑满、出界"。
+  ic_box_logo 是照着 108dp 画满的：外轮廓顶点离中心 48.08dp，
+  含描边 49.78dp —— 比 36dp 的可见半径还大。遮罩一裁，四个角就没了，
+  看起来就是「图标太大、撑满了」。
 
-  这里用 <inset> 把整幅图（含描边）按 20dp 内缩：
-      缩放系数 = (108 - 2×20) / 108 = 0.63
-      最远顶点 48.08 × 0.63 + 描边 3.4 × 0.63 / 2 ≈ 31.4dp  < 33dp  ✅
+  ## 为什么用 group 缩放而不是 <inset>
 
-  保留 ic_box_logo 原样不动，是因为应用内三处（标题栏、欢迎页、关于页）
-  都是按 dp 指定尺寸再缩放的，那边看着正好；缩的是**启动器里这一份**。
-  两边仍然只有一份几何，改 ic_box_logo 会同步反映到这里。
+  先试过 `<inset android:inset="20dp">`，按公式该缩到 0.63，
+  实测在设备上只有 0.446 —— 缩过头，图标变小、四周留白一大圈。
+  `<inset>` 对自适应图标前景的实际作用与线性公式对不上，不好预测。
 
-  对应回归测试：LauncherIconSafeZoneTest。
+  `group` 的 scaleX/scaleY 是围绕 pivot 的确定缩放，所见即所得。
+  下面这组数字就是 ic_box_logo 的几何原样照抄，外面套一层 0.66 的缩放。
+
+  ## 缩放系数怎么定的
+
+  最远边缘 = (48.08 + 3.4/2) × 0.66 ≈ 32.9dp，正好顶到 33dp 安全圆内沿，
+  在圆形/圆角/圆角方形遮罩下都不切角，同时尽量占满可见区
+  （图形约 47dp，占 72dp 可见区的 66%）。
+
+  几何只在这里复制一份坐标，源头仍是 ic_box_logo —— 两边都改了才算改完，
+  回归测试 LauncherIconSafeZoneTest 会核对这层没有再次出界。
 -->
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/ic_box_logo"
-    android:inset="20dp" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.66"
+        android:scaleY="0.66">
+
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#6B4F2A"
+            android:strokeWidth="3.4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M20,88 L20,46 L46,20 L88,20 L88,62 L62,88 Z
+                              M20,46 L62,46 L62,88
+                              M62,46 L88,20" />
+    </group>
+</vector>

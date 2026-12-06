@@ -83,11 +83,11 @@ class LauncherIconSafeZoneTest {
         return points
     }
 
-    /** foreground 层的内缩量（dp）；没写 android:inset 就是 0 */
-    private fun insetOf(xml: String): Double =
-        Regex("""android:inset="([\d.]+)dp"""").find(xml)
+    /** foreground 层里 <group> 的缩放系数；没写就是 1（没缩放） */
+    private fun groupScaleOf(xml: String): Double =
+        Regex("""android:scaleX="([\d.]+)"""").find(xml)
             ?.groupValues?.get(1)?.toDouble()
-            ?: 0.0
+            ?: 1.0
 
     private val safeRadiusDp = 33.0
     private val visibleRadiusDp = 36.0  // 72dp 可见正方形的一半
@@ -100,13 +100,10 @@ class LauncherIconSafeZoneTest {
         val canvas = viewportOf(logo)
         val center = canvas / 2
         val stroke = strokeWidthOf(logo)
-        val inset = insetOf(foreground)
-
-        // <inset> 是把整幅图（含描边）一起缩放的
-        val scale = (canvas - 2 * inset) / canvas
+        val scale = groupScaleOf(foreground)
 
         val farthest = verticesOf(logo).maxOf { (x, y) -> hypot(x - center, y - center) }
-        // 顶点在描边中心线上，实际边缘还要多出半个描边（描边也随 inset 缩放）
+        // 顶点在描边中心线上，实际边缘还要多出半个描边（描边也随 group 缩放）
         val farthestEdge = (farthest + stroke / 2) * scale
 
         assertTrue(
@@ -145,17 +142,18 @@ class LauncherIconSafeZoneTest {
         val canvas = viewportOf(logo)
         val center = canvas / 2
         val stroke = strokeWidthOf(logo)
-        val inset = insetOf(foreground)
-        val scale = (canvas - 2 * inset) / canvas
+        val scale = groupScaleOf(foreground)
 
         val farthest = verticesOf(logo).maxOf { (x, y) -> hypot(x - center, y - center) }
         val farthestEdge = (farthest + stroke / 2) * scale
 
-        // 外轮廓至少占到可见半径的六成，否则图标在桌面上显得又小又空
+        // 必须基本贴着安全圆（留白不到 1.5dp）。
+        // 之前用 <inset> 缩过头，图形只占可见区 44%，在桌面上显得又小又空 ——
+        // 光看"没出界"是发现不了的，所以这里把下界也钉住。
         assertTrue(
             "图标缩得太小了：外轮廓只到 ${"%.2f".format(farthestEdge)}dp，" +
-                "在 $visibleRadiusDp dp 可见区里显得过小。",
-            farthestEdge >= visibleRadiusDp * 0.6,
+                "离 ${safeRadiusDp}dp 安全圆还差一大截，桌面上会显得又小又空。",
+            farthestEdge >= 31.5,
         )
     }
 }
