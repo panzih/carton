@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  启动图标的前景层：把 ic_box_logo 往里收一圈再用。
+
+  ## 为什么不能直接用 ic_box_logo
+
+  自适应图标的前景是 108dp 画布，但**启动器只显示中间 72dp**，
+  而且保证不裁的只有中间半径 33dp 的一个圆（安全圆）。
+
+  而 ic_box_logo 的立方体是照着 108dp 画满的：外轮廓顶点离中心 48dp，
+  比可见区半径 36dp 还大一圈。结果就是四个角全被遮罩切掉，
+  圆角/圆形启动器上看起来像"撑满、出界"。
+
+  这里用 <inset> 把整幅图（含描边）按 20dp 内缩：
+      缩放系数 = (108 - 2×20) / 108 = 0.63
+      最远顶点 48.08 × 0.63 + 描边 3.4 × 0.63 / 2 ≈ 31.4dp  < 33dp  ✅
+
+  保留 ic_box_logo 原样不动，是因为应用内三处（标题栏、欢迎页、关于页）
+  都是按 dp 指定尺寸再缩放的，那边看着正好；缩的是**启动器里这一份**。
+  两边仍然只有一份几何，改 ic_box_logo 会同步反映到这里。
+
+  对应回归测试：LauncherIconSafeZoneTest。
+-->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_box_logo"
+    android:inset="20dp" />
