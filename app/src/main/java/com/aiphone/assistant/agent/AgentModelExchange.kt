@@ -532,9 +532,12 @@ internal suspend fun AgentSession.askModel(
                         rawModelOutput = result.text,
                         shot = stepShot,
                     )
-                    // 提醒拼进本步的 interruption，重新问一次（不算新一步）
+                    // 提醒拼进本步的 interruption，重新问一次（不算新一步）。
+                    // 事件标签「防幻觉」也必须给模型看到：以前它只在 UI/日志里，
+                    // 用户后来追问“那个防幻觉是什么”时，模型只能猜成“防沉迷”。
+                    // 用事件名前缀而不是加 system prompt，避免打断已有缓存前缀。
                     interruptions = (interruptions + "\n" +
-                        "⚠️ 你刚刚宣布「任务完成」，但这一步你**没有任何界面依据**：" +
+                        "【端侧事件：防幻觉】你刚刚宣布「任务完成」，但这一步你**没有任何界面依据**：" +
                         "既没有可用的界面元素列表，也没有给出任何动作。" +
                         "上面历史里那句「已完成」属于**旧任务**，不算数。" +
                         "请先确认当前界面的真实状态（需要就先 need_image 要截图，" +
@@ -581,8 +584,9 @@ internal suspend fun AgentSession.askModel(
                             rawModelOutput = result.text,
                             shot = stepShot,
                         )
+                        // 同上：把端侧事件的名字带进模型可见文本。
                         interruptions = (interruptions + "\n" +
-                            "⚠️ 你刚刚说「任务完成」，但这一步你**没有任何依据**：" +
+                            "【端侧事件：防幻觉】你刚刚说「任务完成」，但这一步你**没有任何依据**：" +
                             "一个动作都没执行，界面也和上一步一模一样（或者根本读不到界面）。" +
                             "请先确认当前屏的真实状态：确实完成，就用一句话说明你依据的是" +
                             "哪个可见状态（比如屏幕上已经出现「发送成功」）；" +
