@@ -35,10 +35,13 @@ internal object RunGuards {
      * 判据：上一轮的输入 `prevPromptTokens` 这一段，这一轮理应全部命中
      * （对话是严格追加的），实际命中却明显少了。
      *
-     * @param slack 容差。官方的最小缓存单元是 64 token —— 尾部不到一个单元的
-     *        那截本来就不会命中，所以留这么点余量，免得每步都误报
+     * @param slack 容差。官方的最小缓存单元是 64 token，但 2026-12-18 的实机
+     *        日志里每一步的"尾部未命中"是 76–127 token（刚变化的末尾还没
+     *        进缓存单元）。之前给 64 的容差让 13 次 99% 命中的请求都被写成
+     *        "缓存断了"，用户以为整段上下文被重新算了。实际断前缀时差距是
+     *        数万 token，留 256 的余量足够把两种情形分开。
      */
-    fun cacheBroke(prevPromptTokens: Int, hitTokens: Int, slack: Int = 64): Boolean =
+    fun cacheBroke(prevPromptTokens: Int, hitTokens: Int, slack: Int = 256): Boolean =
         prevPromptTokens > slack && hitTokens + slack < prevPromptTokens
 
     /** 累加"界面没变化"的步数；不可观测时直接归零，不把空气算进去 */
@@ -64,6 +67,9 @@ internal object RunGuards {
      *
      * @param alreadyRefused 已经拦过一次就不再拦 —— 模型第二次仍然坚持
      *        就该放行，避免和"任务其实已经完成"的正常情况来回拉锯
+     * @param selfForeground 前台就是纸盒自己。这时本来就没有可用的控件树，
+     *        模型在回答用户的纯对话问题，拿不到任何"界面证据"；再拦只会
+     *        逼它重复整段上下文（2026-12-18 日志里连拦两次、白烧两轮）。
      */
     fun shouldRefuseBlindFinish(
         step: Int,
@@ -71,8 +77,9 @@ internal object RunGuards {
         finished: Boolean,
         actionCount: Int,
         alreadyRefused: Boolean,
+        selfForeground: Boolean = false,
     ): Boolean = finished && actionCount == 0 && step == 1 &&
-        carriedHistoryCount > 0 && !alreadyRefused
+        carriedHistoryCount > 0 && !alreadyRefused && !selfForeground
 
     /**
      * 收尾闸：模型说"完成"，但这一步**没有任何端侧证据**。
@@ -90,6 +97,8 @@ internal object RunGuards {
      * @param refusals 已经拦过几次。默认只拦一次：模型第二次仍然坚持就放行，
      *        避免和"任务其实已经完成"的正常情况来回拉锯（多一轮的代价
      *        比死循环小得多）
+     * @param selfForeground 前台是纸盒自己 = 纯对话。这种场景没有可观测界面，
+     *        "没有界面证据"不是模型的问题；放行直接收尾，不要再逼它重答一遍。
      */
     fun shouldRefuseUnverifiedFinish(
         finished: Boolean,
@@ -97,10 +106,12 @@ internal object RunGuards {
         interfaceChanged: Boolean,
         refusals: Int,
         maxRefusals: Int = 1,
+        selfForeground: Boolean = false,
     ): Boolean = finished &&
         executedActions == 0 &&
         !interfaceChanged &&
-        refusals < maxRefusals
+        refusals < maxRefusals &&
+        !selfForeground
 
     /**
      * 端侧判定"可能卡住了"要**提醒**云端什么；null = 还没到该说的程度。

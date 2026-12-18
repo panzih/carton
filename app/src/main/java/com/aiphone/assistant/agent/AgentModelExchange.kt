@@ -485,6 +485,9 @@ internal suspend fun AgentSession.askModel(
                     val why = p.summary.ifBlank { "模型判断这个任务做不下去" }
                     logger?.warn("模型主动放弃：$why", "任务")
                     listener.onEvent(EventKind.ERROR, why, "做不了")
+                    // 收尾也要写回历史：以前这里直接 finish，下一趟模型看不到
+                    // 自己上次为什么失败，历史还停在一条没人回的用户消息上。
+                    history.add(ChatTurn(ChatTurn.ASSISTANT, result.text))
                     finish(false, why)
                     return AskResult.Stop
                 }
@@ -511,6 +514,8 @@ internal suspend fun AgentSession.askModel(
                         finished = p.finished,
                         actionCount = p.actions.size,
                         alreadyRefused = refusedBlindFinish,
+                        // 前台是纸盒自己 = 纯对话：没有界面证据是正常的，别拦。
+                        selfForeground = selfForeground,
                     )
                 ) {
                     refusedBlindFinish = true
@@ -558,6 +563,9 @@ internal suspend fun AgentSession.askModel(
                             executedActions = 0,
                             interfaceChanged = interfaceChanged,
                             refusals = finishRefusals,
+                            // 纯对话（前台是纸盒自己）没有可观测的界面，
+                            // 拿不到"界面变了"的证据不等于模型在撒谎。
+                            selfForeground = selfForeground,
                         )
                     ) {
                         finishRefusals++
@@ -585,6 +593,10 @@ internal suspend fun AgentSession.askModel(
                         continue@ask
                     }
                     val summary = p.summary.ifBlank { "模型判断任务已完成" }
+                    // 正常收尾的最后一句也要进历史。以前漏了这一行：下一趟发给
+                    // 模型的历史最后一条是 user，模型看不到自己刚说过什么，
+                    // 用户追问「你刚才说的」它就答不上来。
+                    history.add(ChatTurn(ChatTurn.ASSISTANT, result.text))
                     logger?.line("任务结束：$summary", "任务")
                     listener.onEvent(EventKind.RESULT, summary, "完成")
                     finish(true, summary)

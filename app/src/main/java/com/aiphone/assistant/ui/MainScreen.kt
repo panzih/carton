@@ -493,7 +493,10 @@ private fun Narration(text: String, caption: String?) {
                 )
                 Spacer(Modifier.height(Space.xxs))
             }
-            Text(text = text, style = MaterialTheme.typography.bodyLarge)
+            // 模型会输出 **加粗**、列表、`代码` 等 Markdown；以前直接 Text
+            // 原样显示成星号（2026-12-18 截图里 `**纸盒**` 就是）。这里走
+            // 统一的块级 + 行内 Markdown 渲染。
+            MarkdownText(text = text, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
@@ -522,7 +525,9 @@ private fun QuietLine(icon: ImageVector, tone: Tone, title: String?, body: Strin
             if (title != null) {
                 Text(text = title, style = MaterialTheme.typography.labelMedium, color = color)
             }
-            Text(text = body, style = MaterialTheme.typography.bodyMedium, color = color)
+            // 任务结论（QuietLine 的 body）也是模型生成的 Markdown；
+            // 错误/系统提示是纯文本，MarkdownText 会原样保留。
+            MarkdownText(text = body, style = MaterialTheme.typography.bodyMedium, color = color)
         }
     }
 }

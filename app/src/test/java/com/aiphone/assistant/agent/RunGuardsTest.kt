@@ -247,6 +247,38 @@ class RunGuardsTest {
     }
 
     // ---------------------------------------------------------------
+    // 4.5 2026-12-18：纯对话（前台是纸盒自己）不该被防幻觉来回拦
+    // ---------------------------------------------------------------
+
+    @Test
+    fun `前台是纸盒自己时第一步收尾不拦`() {
+        // 日志里一句「你再说一次」被拦两次、白发三次整段上下文。
+        assertFalse(
+            RunGuards.shouldRefuseBlindFinish(
+                step = 1,
+                carriedHistoryCount = 119,
+                finished = true,
+                actionCount = 0,
+                alreadyRefused = false,
+                selfForeground = true,
+            )
+        )
+    }
+
+    @Test
+    fun `前台是纸盒自己时没有界面证据也不拦`() {
+        assertFalse(
+            RunGuards.shouldRefuseUnverifiedFinish(
+                finished = true,
+                executedActions = 0,
+                interfaceChanged = false,
+                refusals = 0,
+                selfForeground = true,
+            )
+        )
+    }
+
+    // ---------------------------------------------------------------
     // 5. 缓存自检（0.9.24 T34）：严格追加的前提下，命中数不该明显低于上一轮
     // ---------------------------------------------------------------
 
@@ -260,6 +292,13 @@ class RunGuardsTest {
         // 官方最小缓存单元 64 token，尾部那截本来就不命中
         assertFalse(RunGuards.cacheBroke(prevPromptTokens = 5000, hitTokens = 5000))
         assertFalse(RunGuards.cacheBroke(prevPromptTokens = 5000, hitTokens = 4960))
+    }
+
+    @Test
+    fun `真实日志里 76 到 127 token 的尾部未命中不算断`() {
+        // 2026-12-18 同日 13 次 99% 命中的请求被 64 的容差误报成「缓存断了」。
+        assertFalse(RunGuards.cacheBroke(prevPromptTokens = 5000, hitTokens = 4900))
+        assertTrue(RunGuards.cacheBroke(prevPromptTokens = 5000, hitTokens = 4700))
     }
 
     @Test

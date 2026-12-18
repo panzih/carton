@@ -100,8 +100,8 @@ android {
         applicationId = "com.aiphone.assistant"
         minSdk = 28          // Android 9，与 MAA-Meow 一致
         targetSdk = 35
-        versionCode = 102     // 0.17.12：启动图标收进安全圆，不再被遮罩切角
-        versionName = "0.17.12"
+        versionCode = 103     // 0.17.13：自停 / 防幻觉误拦 / 上下文 & 统计 / Markdown
+        versionName = "0.17.13"
         // 设备冒烟测试：androidTest 用 AndroidJUnitRunner 跑
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

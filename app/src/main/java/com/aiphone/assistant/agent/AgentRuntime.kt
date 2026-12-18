@@ -247,7 +247,7 @@ internal suspend fun AgentSession.dismissByLocalRules(source: String): DismissOu
     // 找到安全按钮：非 open_app，执行前先按需让开前台，避免点到纸盒自己
     yieldForegroundIfNeeded()
     val tap = TouchAction(TouchKind.TAP, targetIndex = target.index)
-    val mustHide = touchesOverlayButtons(tap)
+    val mustHide = touchesOverlayButtons(tap, target)
     if (mustHide) {
         OverlayBus.hide()
         delay(OVERLAY_SETTLE_MS)
@@ -779,11 +779,11 @@ internal suspend fun AgentSession.finish(success: Boolean, message: String) {
         "无数据"
     }
     logger?.line(
-        "本次共用 token：输入 $promptTokens / 输出 $completionTokens / 合计 $total",
+        "主循环共用 token：输入 $promptTokens / 输出 $completionTokens / 合计 $total",
         "统计",
     )
     logger?.line(
-        "上下文缓存：命中 $cacheHitTokens / 未命中 $cacheMissTokens（命中率 $hitRate）",
+        "主循环上下文缓存：命中 $cacheHitTokens / 未命中 $cacheMissTokens（命中率 $hitRate）",
         "统计",
     )
     logger?.line("结束：$message", "任务")
@@ -807,9 +807,20 @@ internal fun AgentSession.overlayText(actions: List<TouchAction>): String = when
  *
  * 面板只占底部中间一小块，绝大多数点击都碰不到它 ——
  * 所以大多数步骤里悬浮窗可以一直留着，用户能看见"正在操作手机"。
+ *
+ * ⚠️ 按编号（targetIndex>0）的点击，action.x / action.y 通常是 0：真正的
+ * 落点要到通道层按编号解析出来才知道。这里必须用同一帧的 [hint] 节点中心
+ * 去判重叠。2026-12-18 的日志里就是漏了这步：模型点 B 站「设置」[55]
+ * @(540,1746)，(0,0) 被判成"不会压到悬浮窗"，于是悬浮窗没藏，真实手势
+ * 落在了悬浮窗的「接管」按钮上，任务自己停掉。拿不到 hint 时宁可先藏一次。
  */
-internal fun AgentSession.touchesOverlayButtons(action: TouchAction): Boolean {
-    if (OverlayBus.overlapsOverlayButtons(action.x, action.y)) return true
+internal fun AgentSession.touchesOverlayButtons(action: TouchAction, hint: UiNode? = null): Boolean {
+    if (action.targetIndex > 0) {
+        val node = hint ?: return true
+        if (OverlayBus.overlapsOverlayButtons(node.centerX, node.centerY)) return true
+    } else if (OverlayBus.overlapsOverlayButtons(action.x, action.y)) {
+        return true
+    }
     // 滑动/拖拽/甩动要连终点一起看，路径可能横穿面板
     return when (action.kind) {
         TouchKind.SWIPE, TouchKind.FLICK, TouchKind.DRAG ->

@@ -1143,6 +1143,9 @@ private fun AppRoot(
             val got = (r as? LlmResult.Ok)?.text?.let { SuggestionProvider.parse(it) }.orEmpty()
             // 期间又开了新任务就别再贴旧建议（submit 里已经清空过）
             if (!isRunning) suggestions = got
+            // 收尾的记忆归纳、下一步建议也是真花出去的 token。主循环的
+            // 「本次共用」在 finish() 时就写了，这是补上后的整趟总账。
+            runCatching { AppLog.afterTask(agent.usageSummaryText(), "统计") }
         }
         // 上下文已保存是内部状态，不再作为一条日志显示给用户
     }

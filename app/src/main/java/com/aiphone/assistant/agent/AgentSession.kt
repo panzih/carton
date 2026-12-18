@@ -703,7 +703,10 @@ internal class AgentSession(
                 appendLine()
                 appendLine("## 已经记住的内容（不要重复写）")
                 appendLine()
-                appendLine(existing.trim().take(MAX_EXISTING_CHARS))
+                // readForPrompt 在超限时保留的是**末尾**（最新的记忆）；这里
+                // 再 take(开头 3000 字) 反而把刚写进去的去重样本丢掉，模型看不到
+                // 最近记过什么，同义条目就会反复追加。保留最新的一段。
+                appendLine(existing.trim().takeLast(MAX_EXISTING_CHARS))
                 appendLine()
                 appendLine("如果这次只是重复上面已有的内容，第一行只写「无」，不要凑字数。")
                 appendLine("如果能把这次的观察并进上面某一条（例如从「常用设置」变成")
@@ -720,7 +723,12 @@ internal class AgentSession(
             )
         }) {
             is LlmResult.Fail -> DistillResult.GaveUp("模型调用失败：${r.message}")
-            is LlmResult.Ok -> LlmDistiller.parseDistill(r.text)
+            is LlmResult.Ok -> {
+                // 收尾的这次调用同样要花钱：以前它既没进本趟统计，也没落日志，
+                // 用户看到「本次共用 token」比平台少了一大截，误以为缓存失效。
+                accountAuxUsage("记忆归纳", r)
+                LlmDistiller.parseDistill(r.text)
+            }
         }
     }
 
@@ -740,7 +748,7 @@ internal class AgentSession(
      */
     suspend fun suggestNext(): LlmResult {
         if (allHistory.isEmpty()) return LlmResult.Fail("还没有可参考的任务")
-        return withContext(Dispatchers.IO) {
+        val r = withContext(Dispatchers.IO) {
             llm.chat(
                 system = systemPrompt.ifBlank {
                     AgentPrompt.system(modelName = settings.modelName)
@@ -749,6 +757,8 @@ internal class AgentSession(
                 shouldAbort = { isStopped() },
             )
         }
+        if (r is LlmResult.Ok) accountAuxUsage("下一步建议", r)
+        return r
     }
 
     /**
@@ -870,6 +880,8 @@ internal class AgentSession(
                 // 复核的 token 也要算进这一趟的总量（它是真花出去的）
                 promptTokens += result.promptTokens
                 completionTokens += result.completionTokens
+                cacheHitTokens += result.cacheHitTokens
+                cacheMissTokens += result.cacheMissTokens
                 val decision = TapReview.parse(result.text, crop, screenWidth, screenHeight)
                 val verdict = when {
                     !decision.parsed -> "输出无法解析，按原点执行"
@@ -949,6 +961,8 @@ internal class AgentSession(
             is LlmResult.Ok -> {
                 promptTokens += result.promptTokens
                 completionTokens += result.completionTokens
+                cacheHitTokens += result.cacheHitTokens
+                cacheMissTokens += result.cacheMissTokens
                 val decision = RiskReview.parse(result.text)
                     ?: RiskReview.Decision(false, "二次确认输出无法解析：${result.text.take(80)}")
                 logger?.line(
@@ -960,4 +974,33 @@ internal class AgentSession(
             }
         }
     }
+}
+
+/**
+ * 收尾阶段（记忆归纳 / 下一步建议）的用量也要并进本趟计数。
+ *
+ * 这两次调用在任务结束后才发生；以前只把 token 花出去、不记账，
+ * 于是「本次共用 token」永远少一截（真实日志里平台用量比它多 1.25M token）。
+ * 任务 logger 此时已经 close，[RunLogger.line] 会补写为「[收尾后]」并照常进 logcat。
+ */
+private fun AgentSession.accountAuxUsage(label: String, r: LlmResult.Ok) {
+    promptTokens += r.promptTokens
+    completionTokens += r.completionTokens
+    cacheHitTokens += r.cacheHitTokens
+    cacheMissTokens += r.cacheMissTokens
+    logger?.line(
+        "收尾调用（$label）：输入 ${r.promptTokens} / 输出 ${r.completionTokens}" +
+            "（缓存命中 ${r.cacheHitTokens} / 未命中 ${r.cacheMissTokens}）",
+        "统计",
+    )
+}
+
+/** 给收尾后的总账用：含主循环 + 点击复核 + 记忆归纳 + 下一步建议。 */
+internal fun AgentSession.usageSummaryText(): String {
+    val input = promptTokens
+    val output = completionTokens
+    val cacheTotal = cacheHitTokens + cacheMissTokens
+    val hitRate = if (cacheTotal > 0) "%.0f%%".format(cacheHitTokens * 100.0 / cacheTotal) else "无数据"
+    return "本次总用量（含收尾调用）：输入 $input / 输出 $output / 合计 ${input + output}；" +
+        "上下文缓存：命中 $cacheHitTokens / 未命中 $cacheMissTokens（命中率 $hitRate）"
 }

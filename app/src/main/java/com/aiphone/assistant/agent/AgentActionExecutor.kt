@@ -552,7 +552,9 @@ internal suspend fun AgentSession.executeBatch(
             // 注入前**只在真会撞上急停按钮时**才藏。
             // 状态卡本身是 FLAG_NOT_TOUCHABLE，永远不会吃点击，
             // 所以只需要担心按钮那一小块。
-            val mustHide = touchesOverlayButtons(runAction)
+            // 按编号点击时 x/y 是 0，必须拿 hint 的中心去判 —— 上一版就是
+            // 拿 0,0 判成"不压悬浮窗"，结果伸手点到悬浮窗的「接管」自己停了。
+            val mustHide = touchesOverlayButtons(runAction, hint)
             if (mustHide) {
                 OverlayBus.hide()
                 delay(OVERLAY_SETTLE_MS)

@@ -91,6 +91,9 @@ class Agent(
     suspend fun summarizeMemory(existing: String): DistillResult =
         session.summarizeMemory(existing)
 
+    /** 本次任务总用量（含主循环、点击复核、记忆归纳和建议）。 */
+    fun usageSummaryText(): String = session.usageSummaryText()
+
     fun openMirrorPage() = session.openMirrorPage()
 
     companion object {
