@@ -5,8 +5,11 @@ import com.aiphone.assistant.llm.ChatTurn
 import com.aiphone.assistant.llm.LlmClient
 import com.aiphone.assistant.llm.LlmResult
 import com.aiphone.assistant.log.AppLog
+import com.aiphone.assistant.text.NoAnswer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
@@ -194,11 +197,13 @@ object MemoryStore {
         file(context).let { it.exists() && it.length() > 0 }
 
     /** 全量读取。技能要用完整内容 */
+    @Synchronized
     fun read(context: Context): String =
         runCatching { if (file(context).exists()) file(context).readText() else "" }
             .getOrDefault("")
 
     /** 给系统提示词用的版本：超长就只保留**末尾**那一段 */
+    @Synchronized
     fun readForPrompt(context: Context): String {
         val all = read(context).trim()
         if (all.length <= INJECT_CHARS_LIMIT) return all
@@ -214,6 +219,7 @@ object MemoryStore {
      * 去重按**正文规范化后完全相同**判断：模型对同一件事反复归纳时，
      * 文件不该无限堆同一条。标题不同但正文一样也算重复。
      */
+    @Synchronized
     fun append(context: Context, entry: MemoryEntry): AppendResult = runCatching {
         val body = entry.body.trim().take(MAX_ENTRY_CHARS)
         if (body.isBlank()) return@runCatching AppendResult.Failed("记忆正文为空")
@@ -244,6 +250,7 @@ object MemoryStore {
      *
      * @return true = 确实压小了；false = 没东西可压（空文件/已经很小）
      */
+    @Synchronized
     fun compress(context: Context): Boolean = runCatching {
         val text = read(context)
         if (text.isBlank()) return@runCatching false
@@ -258,6 +265,7 @@ object MemoryStore {
     }
 
     /** 清空记忆。只影响之后新开的上下文 —— 当前上下文里的快照不会被动。 */
+    @Synchronized
     fun clear(context: Context) {
         runCatching { file(context).delete() }
         AppLog.i("记忆已清空", "记忆")
@@ -335,6 +343,7 @@ object MemoryStore {
     }
 
     /** 条数 + 字符数，给设置页显示 */
+    @Synchronized
     fun stats(context: Context): Pair<Int, Int> {
         val text = read(context)
         if (text.isBlank()) return 0 to 0
@@ -393,8 +402,9 @@ object LlmDistiller {
         if (t.isBlank()) {
             return DistillResult.GaveUp("模型返回了空内容")
         }
-        // 「无」后面可能跟一句原因，也可能是「无（重复）」
-        if (t == "无" || t.startsWith("无\n") || t.startsWith("无（") || t.startsWith("无(")) {
+        // 「无」后面可能跟一句原因：「无。」「无（重复）」「无 —— 没方向」都算；
+        // 但「无法…」是正常内容，不能误伤（2026-12-10 审查 #11）。
+        if (NoAnswer.matches(t)) {
             return DistillResult.GaveUp("这次任务没有值得记的新内容")
         }
 
@@ -485,5 +495,26 @@ object MemoryWriter {
         } finally {
             busy = false
         }
+    }
+
+    /**
+     * 手动压缩：和 [write] 共用同一把锁。
+     *
+     * 以前从设置页直接调 MemoryStore.compress，落在 append 的 read→appendText
+     * →compact 中间时会和它同时写 `memory.md.tmp`：后写的覆盖先写的，
+     * Files.move 时临时文件可能已不存在（2026-12-10 审查 #9）。
+     */
+    suspend fun compress(context: Context): Boolean = lock.withLock {
+        withContext(Dispatchers.IO) { MemoryStore.compress(context) }
+    }
+
+    /**
+     * 清空记忆：同样排在写入队列里。
+     *
+     * 否则 clear 可能落在 append 的 read→appendText 之间，新条目写进刚被删掉
+     * 又重建的文件 —— 用户点了「清空记忆」之后又冒出一条（#9）。
+     */
+    suspend fun clear(context: Context) {
+        lock.withLock { withContext(Dispatchers.IO) { MemoryStore.clear(context) } }
     }
 }

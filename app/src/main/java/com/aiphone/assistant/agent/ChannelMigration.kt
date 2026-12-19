@@ -6,6 +6,7 @@ import com.aiphone.assistant.display.MirrorActivity
 import com.aiphone.assistant.log.RunLogger
 import com.aiphone.assistant.overlay.AgentPhase
 import com.aiphone.assistant.overlay.OverlayBus
+import com.aiphone.assistant.shell.ShellArgs
 import com.aiphone.assistant.shell.ShizukuBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -538,15 +539,19 @@ class ChannelMigration(
      * （不带 CLEAR_TOP，投递给现有实例、保留深层页）。
      */
     private suspend fun bringTaskToFront(taskId: Int, pkg: String) {
+        // 不合法包名不执行任何命令（包括 am task focus）。
+        if (!ShellArgs.isValidPackage(pkg)) return
         val ctx = controller.appContext
         val focusOut = ShizukuBridge.run(ctx, "am task focus $taskId")
         delay(300)
         if (focusOut.isBlank() && probe.isTopResumedOnDisplay(taskId, 0)) return
 
-        val resolved = ShizukuBridge.run(ctx, "cmd package resolve-activity --brief $pkg")
+        val resolved = ShizukuBridge.run(ctx, "cmd package resolve-activity --brief '$pkg'")
         val component = resolved.lineSequence().map { it.trim() }
             .firstOrNull { it.startsWith("$pkg/") } ?: return
-        ShizukuBridge.run(ctx, "am start --display 0 -n $component -f 0x10000000")
+        // 解析结果同样要校验：不合法就放弃，不拼 `am start -n`。
+        if (!ShellArgs.isValidComponent(component)) return
+        ShizukuBridge.run(ctx, "am start --display 0 -n '$component' -f 0x10000000")
     }
 
     /**
@@ -612,16 +617,22 @@ class ChannelMigration(
      * 先 `cmd package resolve-activity` 拿启动组件，再 start 到目标屏。
      */
     private suspend fun reopenOnDisplay(pkg: String, displayId: Int): Boolean {
+        // pkg 不可信：不合法直接返回 false，不执行 force-stop / resolve / start。
+        if (!ShellArgs.isValidPackage(pkg)) return false
         val ctx = controller.appContext
-        ShizukuBridge.run(ctx, "am force-stop $pkg")
-        val resolved = ShizukuBridge.run(ctx, "cmd package resolve-activity --brief $pkg")
+        ShizukuBridge.run(ctx, "am force-stop '$pkg'")
+        val resolved = ShizukuBridge.run(ctx, "cmd package resolve-activity --brief '$pkg'")
         val component = resolved.lineSequence()
             .map { it.trim() }
             .firstOrNull { it.startsWith("$pkg/") }
             ?: return false
+        if (!ShellArgs.isValidComponent(component)) return false
         val out = ShizukuBridge.startOnDisplay(ctx, component, displayId)
-        return out.isBlank() ||
-            (!out.contains("Error", true) && !out.contains("Exception", true))
+        return out.isBlank() || (
+            !out.contains("Error", true) &&
+                !out.contains("Exception", true) &&
+                !out.contains("错误：")
+        )
     }
 
     companion object {

@@ -43,9 +43,20 @@ import java.security.MessageDigest
 internal data class DismissOutcome(val acted: Boolean, val note: String)
 
 /**
+ * collect 的执行结果。
+ *
+ * [text] 是回灌给模型的正文；[pagesDone] 是「滚动成功 + awaitStable DONE」
+ * 的次数（真的动过列表才算）。收尾闸据此把 collect 计入 executedActions。
+ */
+internal data class CollectOutcome(val text: String, val pagesDone: Int) {
+    val executed: Boolean get() = pagesDone > 0
+}
+
+/**
  * 模型显式下发 `dismiss_dialog` 时走这条：结论一律回灌给模型。
  */
-internal suspend fun AgentSession.handleDismissDialog(): String = dismissByLocalRules("云端").note
+internal suspend fun AgentSession.handleDismissDialog(): DismissOutcome =
+    dismissByLocalRules("云端")
 
 /** 走系统 Intent 的那批意图类动作（ROADMAP §0）。它们都不产生不可逆的对外效果 */
 internal val INTENT_KINDS: Set<TouchKind> = setOf(
@@ -68,7 +79,7 @@ internal val INTENT_KINDS: Set<TouchKind> = setOf(
  * 当前这一页的列表模型已经拿到了，所以**先滚再读**：读到的都是新内容。
  * 各页的编号只在该页当帧有效（翻走了就失效），结果里明确说明。
  */
-internal suspend fun AgentSession.runCollect(action: TouchAction): String {
+internal suspend fun AgentSession.runCollect(action: TouchAction): CollectOutcome {
     val dir = action.direction ?: ScrollDirection.DOWN
     val pages = (if (action.pages > 0) action.pages else AgentLimits.COLLECT_DEFAULT_PAGES)
         .coerceIn(1, AgentLimits.COLLECT_MAX_PAGES)
@@ -77,16 +88,24 @@ internal suspend fun AgentSession.runCollect(action: TouchAction): String {
     var gained = 0
     var page = 1
     var aborted = false
+    var pagesDone = 0
+    // 暂停时间不计入 20 秒预算：awaitResume（自己直接等的、awaitStable 里的）
+    // 耗时都累计到这里，预算判断时从墙钟耗时里扣掉。
+    var pausedMs = 0L
     val startAt = System.nanoTime()
 
     while (page <= pages && !aborted) {
-        if ((System.nanoTime() - startAt) / 1_000_000L > AgentLimits.COLLECT_TIME_BUDGET_MS) {
+        val elapsedMs = (System.nanoTime() - startAt) / 1_000_000L
+        if (AgentLimits.collectBudgetExceeded(elapsedMs, pausedMs)) {
             sb.append("（已达收集时间上限，第 $page 页起停止）\n")
             break
         }
         // 暂停/急停/切换都能停：collect 是长动作，不能把用户按在外面
         if (OverlayBus.pauseRequested) {
-            if (!awaitResume(currentStep)) break
+            val pausedAt = System.nanoTime()
+            val resumed = awaitResume(currentStep)
+            pausedMs += (System.nanoTime() - pausedAt) / 1_000_000L
+            if (!resumed) break
         }
         when (interruption()) {
             WaitOutcome.DONE -> {}
@@ -104,11 +123,16 @@ internal suspend fun AgentSession.runCollect(action: TouchAction): String {
             sb.append("（第 $page 页滚动失败：$scrollErr）\n")
             break
         }
-        val sr = awaitStable(TouchKind.SCROLL)
+        // 等界面稳定期间的暂停（含 awaitWithStop 里的 awaitResume）也要
+        // 计入 pausedMs，不能消耗 collect 的 20 秒预算。
+        val sr = awaitStable(TouchKind.SCROLL, onPaused = { pausedMs += it })
         if (sr.outcome != WaitOutcome.DONE) {
             sb.append("（collect 等待中被中断，停在第 $page 页后）\n")
             break
         }
+        // 滚动成功且等到了稳定：这一页真的动过列表了 —— 就算随后因为
+        // 同指纹 / 字数上限 break，也要计入 pagesDone（收尾闸的 executedActions）。
+        pagesDone++
         val read = withContext(Dispatchers.IO) { controller.readUiTree() }
         val fp = PageFingerprint.fingerprint(read.nodes)
         if (fp == lastFp) {
@@ -125,7 +149,10 @@ internal suspend fun AgentSession.runCollect(action: TouchAction): String {
         }
         page++
     }
-    return "收集到 $gained 项（当前页之前的列表你已有）：\n$sb"
+    return CollectOutcome(
+        text = "收集到 $gained 项（当前页之前的列表你已有）：\n$sb",
+        pagesDone = pagesDone,
+    )
 }
 
 /**
@@ -444,13 +471,25 @@ internal fun AgentSession.interruption(): WaitOutcome = when {
  * 一次 `delay(10000)` 会让"按了急停却还要等十秒"变成常态，
  * 所以拆成小段轮询；每段都顺手查切换请求，长 sleep 中也能立刻
  * 切到副屏 / 切回主屏（0.8.2）。
+ *
+ * @param onPaused 每次 [awaitResume] 期间实际停住的毫秒数回调。默认 null
+ *                 （无额外行为）；collect 用它把暂停从 20 秒预算里扣掉。
  */
-internal suspend fun AgentSession.awaitWithStop(ms: Long): WaitOutcome {
+internal suspend fun AgentSession.awaitWithStop(
+    ms: Long,
+    onPaused: ((Long) -> Unit)? = null,
+): WaitOutcome {
     var left = ms
     while (left > 0) {
         // 长等待里也要停得住：暂停的时间**不计入** left，
         // 恢复后把剩下的等完 —— 否则"暂停 10 秒"会白送 10 秒
-        if (!awaitResume(currentStep)) return WaitOutcome.STOPPED
+        val pausedAt = System.nanoTime()
+        val resumed = awaitResume(currentStep)
+        if (onPaused != null) {
+            val paused = (System.nanoTime() - pausedAt) / 1_000_000L
+            if (paused > 0) onPaused(paused)
+        }
+        if (!resumed) return WaitOutcome.STOPPED
         val out = interruption()
         if (out != WaitOutcome.DONE) return out
         val chunk = minOf(left, STOP_POLL_MS)
@@ -605,11 +644,14 @@ internal data class StableResult(
  * @param beforeFp  动作**发出之前**的界面指纹。有它才能判断"界面开始变了没有"；
  *                  没有（首个动作、读不到树）就退回保守判据。
  * @param targetPkg open_app 的目标包名，用来做"到了没有"的本地判断。
+ * @param onPaused  每次暂停（awaitResume）停住的毫秒数回调；仅 collect 传入，
+ *                  用来把暂停从它的 20 秒预算里扣掉。默认 null = 原行为。
  */
 internal suspend fun AgentSession.awaitStable(
     kind: TouchKind,
     beforeFp: String? = null,
     targetPkg: String? = null,
+    onPaused: ((Long) -> Unit)? = null,
 ): StableResult {
     val start = System.nanoTime()
     fun elapsedMs() = (System.nanoTime() - start) / 1_000_000L
@@ -635,10 +677,16 @@ internal suspend fun AgentSession.awaitStable(
     while (true) {
         // 等界面稳定期间同样可暂停 —— 这里不暂停的话，一次"点完等它静下来"
         // 会一直把界面读下去，用户按了暂停还在读树
-        // （暂停时长会被算进 elapsed，但那只影响"最少等多久"这一档，
-        //  不会提前放行动作，实测无副作用）
+        // （暂停时长仍算进 elapsed，但那只影响"最少等多久"这一档，
+        //  不会提前放行动作；collect 的 20 秒预算另靠 onPaused 扣除）
         if (OverlayBus.pauseRequested) {
-            if (!awaitResume(currentStep)) return StableResult(WaitOutcome.STOPPED)
+            val pausedAt = System.nanoTime()
+            val resumed = awaitResume(currentStep)
+            if (onPaused != null) {
+                val paused = (System.nanoTime() - pausedAt) / 1_000_000L
+                if (paused > 0) onPaused(paused)
+            }
+            if (!resumed) return StableResult(WaitOutcome.STOPPED)
         }
         // parseNodes() 自己就切到 IO 线程了，不用再包一层 withContext
         val t0 = System.nanoTime()
@@ -713,7 +761,7 @@ internal suspend fun AgentSession.awaitStable(
             )
             return StableResult(WaitOutcome.DONE, fp)
         }
-        val w = awaitWithStop(minOf(pollMs, left))
+        val w = awaitWithStop(minOf(pollMs, left), onPaused)
         if (w != WaitOutcome.DONE) return StableResult(w)
     }
 }

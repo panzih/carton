@@ -148,9 +148,17 @@ object AsrClient {
         return out.toByteArray()
     }
 
-    /** 响应里的 `text`；解析不了返回 null */
+    /**
+     * 响应里的 `text`；解析不了返回 null。
+     *
+     * 必须先 [JSONObject.isNull] 判断：Android 的 `optString` 对 JSON `null`
+     * 返回的是字面字符串 `"null"`（不是空串），不拦的话会被当成识别结果
+     * 填进输入框。缺失字段同样被 isNull 覆盖，空白文本照旧返回 null。
+     */
     fun parseText(json: String): String? = runCatching {
-        JSONObject(json).optString("text").trim().ifBlank { null }
+        val obj = JSONObject(json)
+        if (obj.isNull("text")) return@runCatching null
+        obj.optString("text").trim().ifBlank { null }
     }.getOrNull()
 
     /**
@@ -175,7 +183,17 @@ object AsrClient {
 
     private fun errorMessage(body: String): String? = runCatching {
         val obj = JSONObject(body)
-        obj.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-            ?: obj.optString("message").takeIf { it.isNotBlank() }
+        // error.message 优先，其次顶层 message。
+        // 两处都可能是 JSON null：optString 会返回字面 "null"，所以要先 isNull()
+        // 判断并跳过（空白也跳过），不能让用户看到一条 "...：null" 的错误。
+        // error 不是对象（字符串 / 数组 / null）时 optJSONObject 返回 null，
+        // 照旧退回顶层 message，不崩。
+        val nested = obj.optJSONObject("error")?.let { messageOf(it) }
+        nested ?: messageOf(obj)
     }.getOrNull()
+
+    private fun messageOf(obj: JSONObject): String? {
+        if (obj.isNull("message")) return null
+        return obj.optString("message").takeIf { it.isNotBlank() }
+    }
 }

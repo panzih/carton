@@ -85,11 +85,18 @@ class Agent(
     suspend fun review(instruction: String = ""): LlmResult = session.review(instruction)
 
     /** 「接下来你可能想做什么」—— 复用本趟的 system + history，增量只多一条提问 */
-    suspend fun suggestNext(): LlmResult = session.suggestNext()
+    suspend fun suggestNext(shouldAbort: (() -> Boolean)? = null): LlmResult =
+        session.suggestNext(shouldAbort)
 
     /** 写记忆前的归纳 —— 同样复用本趟的 system + history */
-    suspend fun summarizeMemory(existing: String): DistillResult =
-        session.summarizeMemory(existing)
+    suspend fun summarizeMemory(
+        existing: String,
+        shouldAbort: (() -> Boolean)? = null,
+    ): DistillResult = session.summarizeMemory(existing, shouldAbort)
+
+    /** 用当前 system + 给定历史算指纹链（不发送请求）；写回历史后刷新前缀自查用 */
+    internal fun fingerprintChainFor(history: List<ChatTurn>): List<Int> =
+        session.fingerprintChainFor(history)
 
     /** 本次任务总用量（含主循环、点击复核、记忆归纳和建议）。 */
     fun usageSummaryText(): String = session.usageSummaryText()

@@ -100,8 +100,8 @@ android {
         applicationId = "com.aiphone.assistant"
         minSdk = 28          // Android 9，与 MAA-Meow 一致
         targetSdk = 35
-        versionCode = 104     // 0.17.14：防幻觉事件名进入模型可见的 interruption
-        versionName = "0.17.14"
+        versionCode = 105     // 0.17.15：2026-12-10 代码审查清单 15 项 bug 全修
+        versionName = "0.17.15"
         // 设备冒烟测试：androidTest 用 AndroidJUnitRunner 跑
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

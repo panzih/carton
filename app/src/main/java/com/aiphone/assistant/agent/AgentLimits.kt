@@ -116,6 +116,9 @@ internal object AgentLimits {
     /** 4~8 位纯数字：最常见的一次性验证码 / 支付密码形态 */
     private val OTP_LIKE = Regex("^\\d{4,8}$")
 
+    /** 输入框标签里的敏感信息词：命中就按「敏感信息输入」走高风险确认 */
+    private val SENSITIVE_INPUT_WORDS = listOf("密码", "验证码", "卡号", "身份证")
+
     /**
      * 判断一个动作是不是高风险，返回给用户/日志看的原因；不是则 null。
      *
@@ -135,37 +138,66 @@ internal object AgentLimits {
                     else -> nodes.filter { it.bounds.contains(action.x, action.y) }
                 }
             }
+
+            // input_text 常不给 index/坐标（只对当前聚焦框输入）：这时通道
+            // （AccessibilityChannel.inputText）写的是当前焦点框或第一个
+            // editable 节点 —— 按同样的语义找目标，密码框也要覆盖到。
+            TouchKind.INPUT_TEXT -> when {
+                hint != null -> listOf(hint)
+                action.targetIndex > 0 -> nodes.filter { it.index == action.targetIndex }
+                action.x > 0 || action.y > 0 ->
+                    nodes.filter { it.bounds.contains(action.x, action.y) }
+                else -> nodes.filter { it.editable || it.isPassword }
+            }
+
             else -> emptyList()
         }
 
         when (action.kind) {
             TouchKind.TAP, TouchKind.LONG_PRESS, TouchKind.DOUBLE_TAP -> {
-                val label = hit.asSequence()
-                    .map { it.text.ifBlank { it.contentDesc } }
-                    .firstOrNull { it.isNotBlank() }
-                    ?: return null
-                val word = highRiskWord(label) ?: return null
-                return "点击「${label.take(24)}」（命中「$word」）"
+                // 副屏模式没有控件树（nodes 恒空）—— 所有点击都是坐标点击，
+                // 没命中节点不能当高风险，否则默认配置下的副屏任务会被全部拦死。
+                if (hit.isEmpty()) return null
+
+                val labels = hit.flatMap { listOf(it.text, it.contentDesc) }
+                    .filter { it.isNotBlank() }
+                if (labels.isEmpty()) {
+                    // 命中了节点却一个字都没有（自绘/纯图标控件）：无法确认语义，
+                    // 保守判高风险（开着 allowHighRiskActions 才放行/走确认）。
+                    val n = hit.first()
+                    val b = n.bounds
+                    return "点击无标签控件 ${n.className.ifBlank { "?" }}@(${n.centerX},${n.centerY})" +
+                        " bounds=(${b.left},${b.top},${b.right},${b.bottom})（无法确认语义）"
+                }
+                for (label in labels) {
+                    val word = highRiskWord(label) ?: continue
+                    return "点击「${label.take(24)}」（命中「$word」）"
+                }
+                return null
             }
 
             TouchKind.INPUT_TEXT -> {
-                val targetLabel = hit.asSequence()
-                    .map { it.text.ifBlank { it.contentDesc } }
-                    .firstOrNull { it.isNotBlank() }
-                    .orEmpty()
                 // 去掉空白/零宽再判 4~8 位数字：页面可能诱导模型输入 "1 2 3 4 5 6"
                 val text = compactLabel(action.text)
                 if (OTP_LIKE.matches(text)) {
                     return "输入 4~8 位数字（可能是验证码/支付密码）"
                 }
-                // 标签同理：「密 码」「验\u200B证码」也要命中
-                val target = compactLabel(targetLabel)
-                if (target.contains("密码") || target.contains("验证码") ||
-                    target.contains("卡号") || target.contains("身份证")
-                ) {
-                    return "在「${targetLabel.take(24)}」里输入敏感信息"
-                }
-                return null
+                // 任一命中节点都算：密码框的文字在解析层被换成 ••••，只能靠
+                // isPassword；敏感词也可能只在 text 或 contentDesc 其中一边。
+                val sensitive = hit.firstOrNull { n ->
+                    n.isPassword || SENSITIVE_INPUT_WORDS.any { w ->
+                        compactLabel(n.text).contains(w) || compactLabel(n.contentDesc).contains(w)
+                    }
+                } ?: return null
+                val label = sensitive.text.ifBlank { sensitive.contentDesc }
+                    .ifBlank { "密码框" }
+                return "在「${label.take(24)}」里输入敏感信息"
+            }
+
+            TouchKind.OPEN_APP -> {
+                val pkg = action.packageName.trim()
+                if (pkg.isEmpty()) return null
+                return "打开应用「$pkg」（应用内可能有支付/设置等高风险界面，需确认是任务要求）"
             }
 
             TouchKind.BROWSER_EVAL ->
@@ -215,6 +247,16 @@ internal object AgentLimits {
      */
     internal fun switchMustYieldToOpenApp(actionKind: TouchKind, targetPkg: String?): Boolean =
         actionKind == TouchKind.OPEN_APP && targetPkg.isNullOrBlank()
+
+    /**
+     * 高风险闸门里哪些动作**不走**「未开启高风险开关就直接拦」的分支，
+     * 而是一律交给模型二次确认（AgentSession.confirmHighRisk）。
+     *
+     * open_app 是大量任务的正常起点，默认开关关着时直接拦会把「打开微信」也拦死；
+     * 但打开应用确实可能落到支付/设置等高风险界面，所以让它始终过一次模型复核
+     * —— 只有用户明确要求打开时才 CONFIRM，确认不通过仍拦截。
+     */
+    internal fun alwaysConfirm(kind: TouchKind): Boolean = kind == TouchKind.OPEN_APP
 
     /**
      * 按 HOME 让开后等界面切走：**上限**，不是固定等待。
@@ -289,6 +331,13 @@ internal object AgentLimits {
 
     /** collect 的总时间预算：到了就停，已收集的内容照常返回 */
     const val COLLECT_TIME_BUDGET_MS = 20_000L
+
+    /**
+     * collect 的时间预算判断：暂停时间不消耗 20 秒预算。
+     * [elapsedMs] 是墙钟耗时，[pausedMs] 是期间累计的暂停毫秒。
+     */
+    internal fun collectBudgetExceeded(elapsedMs: Long, pausedMs: Long): Boolean =
+        elapsedMs - pausedMs > COLLECT_TIME_BUDGET_MS
 
     /** collect 收集文本的总量上限（防极端列表把这条消息撑爆） */
     const val COLLECT_MAX_CHARS = 20_000

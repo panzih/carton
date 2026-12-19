@@ -266,6 +266,14 @@ internal class AgentSession(
     val finalHistory: List<ChatTurn>
         get() = synchronized(allHistory) { allHistory.toList() }
 
+    /**
+     * 用当前系统提示词 + 给定历史算一条指纹链（不发送请求）。
+     * 收尾写回 assistant / 记忆并入 `modelHistory` 后刷新前缀自查基准用。
+     */
+    internal fun fingerprintChainFor(history: List<ChatTurn>): List<Int> =
+        if (systemPrompt.isBlank()) emptyList()
+        else llm.fingerprintChainFor(systemPrompt, history)
+
     /** 累计 token，用来算这次花了多少 */
     internal var promptTokens = 0
     internal var completionTokens = 0
@@ -316,6 +324,15 @@ internal class AgentSession(
             )
         )
     }
+
+    /**
+     * 收尾的「记忆归纳 / 下一步建议」专用客户端。
+     *
+     * 和 [reviewLlm] 同一条隔离理由：它们仍复用同一份 system + history 吃
+     * 前缀缓存，但都是独立的一问一答，不能把主 [llm] 用来做前缀复用自查的
+     * lastFingerprints 覆写成「历史 + 一条归纳提问」（2026-12-10 审查 #8）。
+     */
+    internal val auxLlm: LlmClient by lazy { llm.isolatedCopy() }
 
     /**
      * 当前模型不接受图片时，本次任务后续不再复核。
@@ -694,8 +711,14 @@ internal class AgentSession(
      *
      * @param existing 已有记忆全文，追加在提问后面（作为新增尾巴，不影响前缀）
      */
-    suspend fun summarizeMemory(existing: String): DistillResult {
+    suspend fun summarizeMemory(
+        existing: String,
+        shouldAbort: (() -> Boolean)? = null,
+    ): DistillResult {
         if (allHistory.isEmpty()) return DistillResult.GaveUp("没有可归纳的轮次")
+        // 默认仍沿用全局停止语义；MainActivity 的收尾调用会传入**本趟任务
+        // 专属**的快照 —— 新任务 B 的急停不该把任务 A 还没跑完的归纳掀掉（#7）。
+        val abort = shouldAbort ?: { isStopped() }
         val ask = buildString {
             append(AgentPrompt.DISTILL_INSTRUCTION)
             if (existing.isNotBlank()) {
@@ -714,12 +737,12 @@ internal class AgentSession(
             }
         }
         return when (val r = withContext(Dispatchers.IO) {
-            llm.chat(
+            auxLlm.chat(
                 system = systemPrompt.ifBlank {
                     AgentPrompt.system(modelName = settings.modelName)
                 },
                 history = allHistory + ChatTurn(ChatTurn.USER, ask),
-                shouldAbort = { isStopped() },
+                shouldAbort = abort,
             )
         }) {
             is LlmResult.Fail -> DistillResult.GaveUp("模型调用失败：${r.message}")
@@ -746,15 +769,16 @@ internal class AgentSession(
      *
      * 返回值里可能是一堆建议行，也可能是「无」—— 解析交给调用方。
      */
-    suspend fun suggestNext(): LlmResult {
+    suspend fun suggestNext(shouldAbort: (() -> Boolean)? = null): LlmResult {
         if (allHistory.isEmpty()) return LlmResult.Fail("还没有可参考的任务")
+        val abort = shouldAbort ?: { isStopped() }
         val r = withContext(Dispatchers.IO) {
-            llm.chat(
+            auxLlm.chat(
                 system = systemPrompt.ifBlank {
                     AgentPrompt.system(modelName = settings.modelName)
                 },
                 history = allHistory + ChatTurn(ChatTurn.USER, AgentPrompt.SUGGEST_INSTRUCTION),
-                shouldAbort = { isStopped() },
+                shouldAbort = abort,
             )
         }
         if (r is LlmResult.Ok) accountAuxUsage("下一步建议", r)
@@ -912,11 +936,12 @@ internal class AgentSession(
         task: String,
         risk: String,
     ): RiskReview.Decision {
-        val targetDesc = if (target != null) {
-            "[${target.index}] ${target.className} " +
-                "\"${target.text.ifBlank { target.contentDesc }.take(40)}\""
-        } else {
-            "模型给的是坐标，没有按元素编号定位"
+        val targetDesc = when {
+            action.kind == TouchKind.OPEN_APP -> "应用包名：${action.packageName}"
+            target != null ->
+                "[${target.index}] ${target.className} " +
+                    "\"${target.text.ifBlank { target.contentDesc }.take(40)}\""
+            else -> "模型给的是坐标，没有按元素编号定位"
         }
         val request = RiskReview.prompt(
             task = task,

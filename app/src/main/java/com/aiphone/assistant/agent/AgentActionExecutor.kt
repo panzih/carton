@@ -34,6 +34,7 @@ import com.aiphone.assistant.agent.AgentLimits.STUCK_ADVICE_LIMIT
 import com.aiphone.assistant.agent.AgentLimits.STUCK_LIMIT
 import com.aiphone.assistant.agent.AgentLimits.TAP_HOME
 import com.aiphone.assistant.agent.AgentLimits.UNREADABLE_TREE_LIMIT
+import com.aiphone.assistant.agent.AgentLimits.alwaysConfirm
 import com.aiphone.assistant.agent.AgentLimits.buildTreeLogLine
 import com.aiphone.assistant.agent.AgentLimits.hasSideEffect
 import com.aiphone.assistant.agent.AgentLimits.highRiskReason
@@ -244,6 +245,7 @@ internal suspend fun AgentSession.executeBatch(
                             "执行",
                         )
                         results.add("$single → 已截图，随下一步发给你")
+                        executedActions++
                     }
                 }
             }
@@ -269,6 +271,7 @@ internal suspend fun AgentSession.executeBatch(
             controller.enterBrowser()
             channelSwitchedTo = "内置浏览器"
             totalBrowserOpens++
+            executedActions++
             results.add(
                 "$single → 已打开内置浏览器" +
                     (if (action.url.isBlank()) "（空白页）" else "：${action.url}") +
@@ -299,6 +302,7 @@ internal suspend fun AgentSession.executeBatch(
                         (if (action.selector.isBlank()) "，整页" else "，selector=${action.selector}") +
                         "）：\n" + html
                 )
+                executedActions++
             }
             break
         } else if (action.kind == TouchKind.BROWSER_EVAL) {
@@ -351,6 +355,7 @@ internal suspend fun AgentSession.executeBatch(
                     out
                 }
                 results.add("$single → JS 返回：$trimmed")
+                executedActions++
             }
             break
         } else if (action.kind == TouchKind.MOVE_APP) {
@@ -387,7 +392,9 @@ internal suspend fun AgentSession.executeBatch(
             // 读长列表（订单/评论/通讯录）的成本从 5~10 倍降回 1 倍。
             OverlayBus.setPhase(AgentPhase.WAITING_SYSTEM)
             logger?.line("  $single", "执行")
-            results.add(runCollect(action))
+            val outcome = runCollect(action)
+            results.add(outcome.text)
+            if (outcome.executed) executedActions++
             break
         } else if (action.kind in INTENT_KINDS) {
             // 意图类动作（ROADMAP §0）：设闹钟/短信草稿/导航/分享/剪贴板。
@@ -403,7 +410,9 @@ internal suspend fun AgentSession.executeBatch(
             // 找不到（或涉及授权/支付）就不操作；然后立刻把控制权交回
             // 云端，本批后续预排动作暂不执行（break）
             logger?.line("  $single", "执行")
-            results.add(handleDismissDialog())
+            val dismissed = handleDismissDialog()
+            results.add(dismissed.note)
+            if (dismissed.acted) executedActions++
             when (interruption()) {
                 WaitOutcome.SWITCH_REQUESTED ->
                     // dismiss 等待期间用户切了通道：后续动作交给切换流程（0.8.2）
@@ -522,10 +531,13 @@ internal suspend fun AgentSession.executeBatch(
 
             // ---- 高风险动作闸门（执行层，不靠提示词）----
             // 屏幕/网页内容是不可信输入，模型可能被诱导去点支付/删除。
-            // 关着时直接拦；开着时也要过一次独立的模型二次确认。
+            // 默认（allowHighRiskActions=false）直接拦；唯独 open_app 例外 ——
+            // 它是常规流程起点，[alwaysConfirm] 让它始终走下面的模型二次确认
+            // （用户明确要求打开时才 CONFIRM），避免默认配置把所有 open_app 拦死。
+            // 开关打开时，其它动作的风险同样要过一次独立的模型二次确认。
             val risk = highRiskReason(runAction, beforeNodes ?: treeRead.nodes, hint)
             if (risk != null) {
-                if (!settings.allowHighRiskActions) {
+                if (!settings.allowHighRiskActions && !alwaysConfirm(runAction.kind)) {
                     val why = "高风险操作被端侧拦截：$risk。当前未开启「允许 AI 执行高风险操作」，这一下没有执行。"
                     logger?.warn(why, "风控")
                     listener.onEvent(EventKind.ERROR, why, "第 $step 步 · 风控")

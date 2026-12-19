@@ -36,11 +36,11 @@ class PromptFreezeTest {
         val hash = sha256(prompt)
         // 有意修改提示词后：跑一次测试，把失败信息里的实际哈希填回来，
         // 并把 AgentPrompt.VERSION 升一位（老上下文要按设计重开）。
-        // 上一版（0.17.2）：2c2b81321e6ec6802a47644f08d11c363665937bffca13b86dadebf4d4d11dbf
+        // 上一版（0.17.14）：4278f8d9f6ac851006839bad9881ebe1f490c0bcff4d0b906e42ea3d0a08690f
         assertEquals(
             "系统提示词被改动了。若是有意的：更新下面的哈希并升级 AgentPrompt.VERSION；" +
                 "若是无意的：恢复原文。实际 SHA-256 = $hash",
-            "4278f8d9f6ac851006839bad9881ebe1f490c0bcff4d0b906e42ea3d0a08690f",
+            "abeda69a7a4b9afec9b9a6881d3f8f9189750bd00a39dfd0d21d47f764f6d83c",
             hash,
         )
     }

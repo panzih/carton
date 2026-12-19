@@ -1,5 +1,7 @@
 package com.aiphone.assistant.suggest
 
+import com.aiphone.assistant.text.NoAnswer
+
 /**
  * 「接下来你可能想做什么」的输出解析。
  *
@@ -29,8 +31,9 @@ object SuggestionProvider {
     fun parse(text: String): List<String> {
         val t = text.trim()
         if (t.isBlank()) return emptyList()
-        // 「无」= 模型判断没有明确方向，不是故障
-        if (t == "无" || t.startsWith("无\n") || t.startsWith("无（") || t.startsWith("无(")) {
+        // 「无」= 模型判断没有明确方向，不是故障。放宽到「无。」「无 —— …」
+        // 「无，这次只是简单验证」也要认，但「无法打开设置…」不能误杀（#11）。
+        if (NoAnswer.matches(t)) {
             return emptyList()
         }
 

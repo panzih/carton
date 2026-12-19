@@ -125,23 +125,40 @@ object AdbShell {
          */
         fresh: Boolean = false,
     ): String {
+        // ⚠️ 包名/组件来自模型（屏幕上的文字不可信）。下面要把它们拼进 `sh -c`，
+        // 所以必须在**任何** ShizukuBridge.run 之前校验 —— 分号、&&、|、$()、
+        // 反引号、引号、换行都能从参数里跳出去，以 shell 身份执行任意命令。
+        ShellArgs.validatePackage(packageName)?.let {
+            return "错误：$it，未执行任何命令。"
+        }
+        if (component != null) {
+            ShellArgs.validateComponent(component)?.let {
+                return "错误：$it，未执行任何命令。"
+            }
+        }
+
         // 只知道包名时：先问系统要启动入口（resolve-activity），**点名启动**。
         // 直接 `-a MAIN -c LAUNCHER -p pkg` 在部分 ROM 上解析不到 —— 真实案例
         // （2026-10-17 蓝叠）：B站 用隐式形式直接 "unable to resolve Intent"，
         // 而 `resolve-activity` 能给出 `.MainActivityV2`、`-n` 启动成功。
         // 解析不到再退回隐式形式（老设备/老行为兜底）。
         val resolved = component
-            ?: resolveLaunchComponent(context, packageName)?.let { "$packageName/$it" }
+            ?: resolveLaunchComponent(context, packageName)?.let { activity ->
+                val candidate = "$packageName/$activity"
+                // 解析出来的组件也是外部输入（系统返回 / ROM 差异）。
+                // 不合格就当没解析到，退回隐式启动，绝不把它交给 shell。
+                candidate.takeIf { ShellArgs.isValidComponent(it) }
+            }
         if (fresh) {
             // 尽力而为：杀不掉（比如系统应用受保护）就照常往下试
-            runCatching { ShizukuBridge.run(context, "am force-stop $packageName") }
+            runCatching { ShizukuBridge.run(context, "am force-stop '$packageName'") }
         }
         val cmd = if (resolved != null) {
-            "am start --display $displayId -n $resolved"
+            "am start --display $displayId -n '$resolved'"
         } else {
             "am start --display $displayId " +
                 "-a android.intent.action.MAIN " +
-                "-c android.intent.category.LAUNCHER -p $packageName"
+                "-c android.intent.category.LAUNCHER -p '$packageName'"
         }
         return ShizukuBridge.run(context, cmd)
     }
@@ -151,11 +168,15 @@ object AdbShell {
      * `resolve-activity --brief` 的输出最后一行是 `包名/组件名`，取那个组件名。
      */
     private suspend fun resolveLaunchComponent(context: Context, pkg: String): String? {
-        val out = ShizukuBridge.run(context, "cmd package resolve-activity --brief $pkg")
-        return out.lineSequence()
+        // 纵深防御：本函数只接受合法包名；不合法就不拼命令、不调 Shizuku。
+        if (!ShellArgs.isValidPackage(pkg)) return null
+        val out = ShizukuBridge.run(context, "cmd package resolve-activity --brief '$pkg'")
+        val activity = out.lineSequence()
             .map { it.trim() }
             .lastOrNull { it.startsWith("$pkg/") }
             ?.substringAfter('/')
+            ?: return null
+        return activity.takeIf { ShellArgs.isValidComponent("$pkg/$it") }
     }
 
     // ------------------------------------------------------------------

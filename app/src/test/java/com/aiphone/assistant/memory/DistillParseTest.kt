@@ -42,6 +42,20 @@ class DistillParseTest {
     }
 
     @Test
+    fun `无后面跟句号或破折号也不写入`() {
+        listOf("无。", "无 —— 看不出方向", "无，只是简单验证").forEach {
+            val r = LlmDistiller.parseDistill(it)
+            assertTrue("「$it」应当放弃写入，实际=$r", r is DistillResult.GaveUp)
+        }
+    }
+
+    @Test
+    fun `以无为开头的正常内容不能被误判为无`() {
+        val r = LlmDistiller.parseDistill("无法打开设置时怎么办\n\n- 先到权限页检查无障碍")
+        assertTrue("应当解析成 Entry，实际=$r", r is DistillResult.Entry)
+    }
+
+    @Test
     fun `空响应按故障处理而不是当成没有内容`() {
         val r = LlmDistiller.parseDistill("   \n  ")
         assertTrue("空响应应当 GaveUp，实际=$r", r is DistillResult.GaveUp)

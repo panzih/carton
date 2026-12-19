@@ -282,6 +282,15 @@ object ContextStore {
         )
     }
 
+    /**
+     * 保存上下文。
+     *
+     * @param allowPrune 写完之后是否顺手清掉不再被历史引用的图片。
+     *        任务运行中的防抖保存要传 `false`：那一刻传入的 [history] 还是
+     *        上一趟的值，算出的 keep 集合不含本轮 Agent 正在用的图片，prune
+     *        会把它们删掉（随后又要重写，造成 IO 抖动，也有丢图风险）。
+     *        默认 `true`，保持原有调用方与测试的行为不变。
+     */
     fun save(
         context: Context,
         entries: List<LogEntry>,
@@ -293,6 +302,7 @@ object ContextStore {
         promptVersion: String = "",
         modelName: String = "",
         skillCatalog: String = "",
+        allowPrune: Boolean = true,
     ) {
         runCatching {
             val kept = if (entries.size > MAX_ENTRIES) entries.takeLast(MAX_ENTRIES) else entries
@@ -363,8 +373,14 @@ object ContextStore {
             // 绝不会是半截 JSON（load 还会在主文件坏掉时回退备份）。
             writeAtomically(file(context), backupFile(context), o.toString())
             // 被裁掉的那些消息带过的图，此刻已经没人引用了 —— 就地清掉，
-            // 否则图片目录会随任务次数一直长大
-            pruneImages(context, imagesWritten)
+            // 否则图片目录会随任务次数一直长大。
+            //
+            // 但任务运行中的防抖保存必须跳过：此刻 modelHistory 还是上一趟的值，
+            // imagesWritten 的 keep 集合不含本轮 Agent 正在用的图片；prune 会删掉
+            // 它们，随后新历史落盘又要把它们重写（单张约 100KB，每 600ms 一轮
+            // → IO 抖动，期间还有丢图风险）。是否安全由调用方用 allowPrune 说明，
+            // 默认 true 与旧行为一致。
+            if (allowPrune) pruneImages(context, imagesWritten)
         }.onFailure { AppLog.w("保存对话失败：${it.message}", "对话") }
     }
 

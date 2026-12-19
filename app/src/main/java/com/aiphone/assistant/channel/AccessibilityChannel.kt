@@ -8,6 +8,7 @@ import com.aiphone.assistant.a11y.NodeLocator
 import com.aiphone.assistant.a11y.UiNode
 import com.aiphone.assistant.a11y.UiTreeParser
 import com.aiphone.assistant.log.AppLog
+import com.aiphone.assistant.shell.ShellArgs
 import com.aiphone.assistant.touch.ScrollDirection
 import com.aiphone.assistant.touch.TouchAction
 import com.aiphone.assistant.touch.TouchKind
@@ -793,6 +794,9 @@ class AccessibilityChannel(private val context: Context) : DeviceChannel {
     }
 
     private suspend fun openApp(pkg: String): String? {
+        // 包名来自模型：即使走 PackageManager 不拼 shell，也在入口统一挡掉
+        // 非法包名，给模型的反馈和 shell 通道保持一致。
+        ShellArgs.validatePackage(pkg)?.let { return "「打开应用」：$it" }
         return try {
             val intent = context.packageManager.getLaunchIntentForPackage(pkg)
                 ?: return "找不到应用：$pkg（包名可能不对）"

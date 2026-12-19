@@ -7,6 +7,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -140,6 +141,51 @@ class ContextStoreHistoryImageTest {
         val names = imageFiles().map { it.name }
         assertEquals(1, names.size)
         assertEquals(ChatTurn.imageIdOf(fresh), names.single())
+    }
+
+    @Test
+    fun `任务运行中不清理图片，history定型后allowPrune为true才清旧图`() {
+        val old = fakeImage(21)
+        ContextStore.save(
+            context, emptyList(), emptyList(), 1L,
+            history = history(ChatTurn(ChatTurn.USER, "旧图", old)),
+        )
+        assertEquals(setOf(ChatTurn.imageIdOf(old)), imageFiles().map { it.name }.toSet())
+
+        // 运行中：新图写盘了，但这时手里的 history 还是上一趟的快照，
+        // keep 集合里没有正在用的新图。allowPrune=false 时一个文件都不许删。
+        val fresh = fakeImage(22)
+        ContextStore.save(
+            context, emptyList(), emptyList(), 2L,
+            history = history(ChatTurn(ChatTurn.USER, "新图", fresh)),
+            allowPrune = false,
+        )
+        assertEquals(
+            setOf(ChatTurn.imageIdOf(old), ChatTurn.imageIdOf(fresh)),
+            imageFiles().map { it.name }.toSet(),
+        )
+
+        // 再用一份不含新图的 history 调 save：allowPrune=false 下旧图文件仍在
+        ContextStore.save(
+            context, emptyList(), emptyList(), 3L,
+            history = history(ChatTurn(ChatTurn.USER, "旧图", old)),
+            allowPrune = false,
+        )
+        assertTrue(
+            "allowPrune=false 时不能把旧图清掉",
+            ChatTurn.imageIdOf(old) in imageFiles().map { it.name },
+        )
+
+        // 任务结束、history 定型后：allowPrune=true 才清掉没人引用的旧图、保留新的
+        ContextStore.save(
+            context, emptyList(), emptyList(), 4L,
+            history = history(ChatTurn(ChatTurn.USER, "新图", fresh)),
+            allowPrune = true,
+        )
+        assertEquals(
+            setOf(ChatTurn.imageIdOf(fresh)),
+            imageFiles().map { it.name }.toSet(),
+        )
     }
 
     @Test

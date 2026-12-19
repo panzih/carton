@@ -3,6 +3,7 @@ package com.aiphone.assistant.channel
 import android.content.Context
 import android.util.Log
 import com.aiphone.assistant.shell.AdbShell
+import com.aiphone.assistant.shell.ShellArgs
 import com.aiphone.assistant.shell.ShizukuBridge
 import com.aiphone.assistant.touch.ScrollDirection
 import com.aiphone.assistant.touch.TouchAction
@@ -129,6 +130,8 @@ class DisplayChannel(
      * **如实报错**，别让模型对着空屏猜。
      */
     private suspend fun openAppOnDisplay(pkg: String): String? {
+        // 入口先校验：不合法立刻返回，不再白等两轮（0.9s + 1.5s）。
+        ShellArgs.validatePackage(pkg)?.let { return "「打开应用」：$it" }
         val probe = com.aiphone.assistant.agent.ActivityProbe(context)
         var lastOut = ""
         repeat(2) { attempt ->

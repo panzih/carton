@@ -1,5 +1,68 @@
 # 更新日志
 
+## 0.17.15
+
+> **2026-12-10 代码审查清单里的 15 项已知 bug 全部处理完：修掉命令注入、风险闸门漏判、提示词输出冲突、收尾协程与指纹、记忆锁、执行计数、语音取消与图片清理。**
+
+### 安全：模型输出进入 shell 前统一校验（#1）
+
+- 新增纯函数 `ShellArgs`：包名严格匹配 `^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$`，
+  组件按 `包名/Activity` 校验（`.MainActivity` 相对名或全限定名），并限制长度。
+- `AdbShell.startAppOnDisplay` / `resolveLaunchComponent`、`ShellService.startOnDisplay`、
+  `ChannelMigration.bringTaskToFront` / `reopenOnDisplay`、`DisplayChannel.openAppOnDisplay`、
+  `AccessibilityChannel.openApp` 都在拼命令之前校验，不合法直接返回「包名格式不对 / 组件格式不对」、
+  不执行任何 shell 命令；进入 `sh -c` 的参数加单引号做第二层防护。
+- `ActionParser` 解析层也拒绝非法 `open_app` 包名并给可读 warning。
+- 顺手堵住同类：`read_setting` 的 namespace 只允许 global/system/secure，key 只允许 `[A-Za-z0-9_.]`。
+
+### 高风险闸门（#3、#5）
+
+- **INPUT_TEXT（#3）**：`highRiskReason` 的 `hit` 纳入 `input_text`：按 `hint → targetIndex → `
+  `坐标 → editable/isPassword 节点` 找回目标；任一命中节点有敏感词或 `isPassword == true` 都命中，
+  保留纯数字 OTP 形态判断。
+- **OPEN_APP（#5）**：`open_app` 必过一次独立的模型二次确认（默认关闭高风险开关时也确认，
+  用户明确要求才 CONFIRM），不把所有正常打开应用直接拦死。
+- **无标签图标控件（#5）**：命中控件但 text/contentDesc 全空 → 按 className + bounds 保守判高风险；
+  没有命中任何节点时不误伤副屏坐标点击（副屏无控件树）。
+
+### 提示词输出冲突（#4）
+
+- 系统提示词「输出」一节新增例外：最新 user 消息以「【这不是新任务】」开头时（复盘 / 记忆归纳 /
+  下一步建议），不要输出 JSON，按那条消息要求的纯文本格式回答。复盘指令开头统一为「【这不是新任务…」。
+- `AgentPrompt.VERSION` 12 → 13（提示词字节变了，旧上下文按设计重开）。
+
+### 收尾协程、指纹与记忆锁（#7、#8、#9、#15）
+
+- **#7**：收尾的记忆归纳 / 下一步建议协程存进 `TaskHost.afterTaskJob`；新任务开始 / 清空上下文时取消它；
+  收尾调用传**本趟任务结束时**的停止快照，不再读全局 `isStopped()`；取消时日志有明确状态。
+- **#8**：归纳 / 建议改用 `llm.isolatedCopy()` 独立客户端（仍复用同一份 system + history 吃缓存），
+  不覆写主客户端的 `lastFingerprints`；收尾 assistant / 记忆并入 `modelHistory` 后用
+  `fingerprintChainFor` 同步刷新 `modelFingerprints`。
+- **#9**：记忆「压缩 / 清空」纳入 `MemoryWriter.lock`（新增 suspend `compress` / `clear`），
+  `MemoryStore` 读写函数加 `@Synchronized` 兜底；不会再和 append→compact 抢 `memory.md.tmp`。
+- **#15**：`ContextStore.save` 增加 `allowPrune`；任务运行中（`isRunning`）跳过 `pruneImages`，
+  历史定型后才清理旧图。
+
+### 循环与工具（#10–#14）
+
+- **#10**：CAPTURE / BROWSER_OPEN / BROWSER_HTML / BROWSER_EVAL / COLLECT / DISMISS_DIALOG 真正成功后补
+  `executedActions++`（`runCollect` / `handleDismissDialog` 改结构化结果）。
+- **#11**：`SuggestionProvider.parse` 与 `LlmDistiller.parseDistill` 共用 `NoAnswer`：
+  「无。」「无 —— 没方向」「无，这次只是简单验证」都算否定；以「无法…」开头的正常内容不误杀。
+- **#12**：`awaitStable` / `awaitWithStop` 增加 `onPaused` 回调，`runCollect` 的 20 秒预算按
+  `elapsed − paused` 判断，暂停时间不消耗预算。
+- **#13**：`AsrClient.parseText` / `errorMessage` 先 `isNull()` 再取值，`{"text":null}` 不再变成字面 `"null"`。
+- **#14**：`VoiceInputController` 存下 `transcribeJob` 并用世代号作废在飞的转写；`cancel()` 真正取消，
+  旧结果不再 `onText` / 通知 / 改状态。
+
+### 兼容性
+
+- 版本 0.17.15 / versionCode 105；数据格式、动作协议未变。
+- 系统提示词协议 12 → 13，旧上下文按设计重开。
+- 2026-12-10 清单：#2 #6 已在 0.17.13 修复；本版修 #1、#3–#5、#7–#15。
+- 补齐对应回归测试：516 个单测全过（71 个测试类），lint 0 error，Debug 构建成功；
+  详见 `docs/release-notes/v0.17.15.md`。
+
 ## 0.17.14
 
 > **「防幻觉」这个端侧事件名现在真的进模型可见文本了。**

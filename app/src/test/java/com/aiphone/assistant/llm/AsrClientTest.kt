@@ -2,6 +2,7 @@ package com.aiphone.assistant.llm
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,6 +98,14 @@ class AsrClientTest {
     }
 
     @Test
+    fun `响应_text为JSON null时不能返回字面null`() {
+        // Android 的 optString 对 JSON null 返回 "null"，不先 isNull 就会把
+        // 字面 null 当识别结果填进输入框
+        assertNull(AsrClient.parseText("""{"text": null}"""))
+        assertNull(AsrClient.parseText("""{"request_id":"abc"}"""))
+    }
+
+    @Test
     fun `错误_常见状态码翻成人话`() {
         assertTrue(AsrClient.describeError(413, "").contains("录音太大"))
         assertTrue(AsrClient.describeError(429, "").contains("并发请求超过上限"))
@@ -105,6 +114,41 @@ class AsrClientTest {
             AsrClient.describeError(401, """{"error":{"message":"Invalid API key"}}""")
                 .contains("Invalid API key"),
         )
+    }
+
+    @Test
+    fun `错误_嵌套message为JSON null时不显示字面null`() {
+        val msg = AsrClient.describeError(400, """{"error":{"message":null}}""")
+        assertFalse("不能出现字面 null：$msg", msg.contains("null"))
+        assertTrue("状态码说明仍要在：$msg", msg.contains("HTTP 400"))
+        assertTrue(msg.contains("音频格式不被接受"))
+    }
+
+    @Test
+    fun `错误_顶层message为JSON null时不显示字面null`() {
+        val msg = AsrClient.describeError(429, """{"message":null}""")
+        assertFalse("不能出现字面 null：$msg", msg.contains("null"))
+        assertTrue("状态码说明仍要在：$msg", msg.contains("HTTP 429"))
+    }
+
+    @Test
+    fun `错误_error不是对象时不崩且退回顶层message`() {
+        val msg = AsrClient.describeError(401, """{"error":"boom","message":"Invalid API key"}""")
+        assertTrue(msg.contains("HTTP 401"))
+        assertTrue(msg.contains("Invalid API key"))
+
+        val bare = AsrClient.describeError(400, """{"error":null}""")
+        assertFalse("不能出现字面 null：$bare", bare.contains("null"))
+        assertTrue(bare.contains("HTTP 400"))
+    }
+
+    @Test
+    fun `错误_嵌套message空白时退回顶层message`() {
+        val msg = AsrClient.describeError(
+            400,
+            """{"error":{"message":"  "},"message":"顶层说明"}""",
+        )
+        assertTrue(msg.contains("顶层说明"))
     }
 
     @Test

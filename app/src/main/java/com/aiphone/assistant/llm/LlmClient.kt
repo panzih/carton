@@ -223,6 +223,15 @@ sealed class LlmResult {
 class LlmClient(private val cfg: LlmConfig) {
 
     /**
+     * 再开一个同配置、内部状态独立的客户端。
+     *
+     * 收尾的记忆归纳 / 下一步建议仍复用主 system + history 吃前缀缓存，
+     * 但它们是独立的一问一答，不该改写主客户端用来做前缀复用自查的
+     * lastFingerprints（和 reviewLlm 的隔离是同一条理由）。
+     */
+    fun isolatedCopy(): LlmClient = LlmClient(cfg)
+
+    /**
      * 正在飞的那条连接。
      *
      * 只在中断时才用得上：`HttpURLConnection` 的 **读** 有 `readTimeout` 兜着，
@@ -303,6 +312,16 @@ class LlmClient(private val cfg: LlmConfig) {
     fun seedFingerprints(chain: List<Int>) {
         lastFingerprints = chain
     }
+
+    /**
+     * 按给定 system + history 直接算一条指纹链（不发送请求）。
+     *
+     * 收尾的记忆归纳写成功后，`modelHistory` 会比「上一次实际请求」多出
+     * assistant 回复与记忆回合；下一次任务发请求前用它把基准刷新到当前历史，
+     * 前缀复用自查才不会被这段合法的追加误报成「分叉」。
+     */
+    fun fingerprintChainFor(system: String, history: List<ChatTurn>): List<Int> =
+        fingerprint(system, history)
 
     /**
      * 发一次请求。

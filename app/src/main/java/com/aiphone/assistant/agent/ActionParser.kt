@@ -1,6 +1,7 @@
 package com.aiphone.assistant.agent
 
 import com.aiphone.assistant.browser.BrowserUrl
+import com.aiphone.assistant.shell.ShellArgs
 import com.aiphone.assistant.touch.ScrollDirection
 import com.aiphone.assistant.touch.TouchAction
 import com.aiphone.assistant.touch.TouchKind
@@ -512,7 +513,14 @@ object ActionParser {
                 if (text.isBlank()) "「输入文字」的 text 是空的" else null
 
             TouchKind.OPEN_APP ->
-                if (pkg.isBlank()) "「打开应用」缺少 package 包名" else null
+                when {
+                    pkg.isBlank() -> "「打开应用」缺少 package 包名"
+                    !ShellArgs.isValidPackage(pkg) ->
+                        "「打开应用」的 package 包名格式不对：" +
+                            "${pkg.replace('\n', ' ').replace('\r', ' ').take(80)}" +
+                            "（应形如 com.example.app）"
+                    else -> null
+                }
 
             // 打开浏览器：网址可以不给（空白页）；给了的已经在上面过了
             // BrowserUrl 白名单（只允许 http/https）

@@ -1,7 +1,13 @@
 package com.aiphone.assistant.memory
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -86,5 +92,36 @@ class MemoryStoreTest {
         MemoryStore.clear(context)
 
         assertEquals(0, MemoryStore.stats(context).first)
+    }
+
+    @Test
+    fun `MemoryWriter 的压缩和清空能正常执行`() = runBlocking {
+        repeat(45) { i ->
+            MemoryStore.append(context, entry("第 $i 条", "第 $i 条：" + "字".repeat(990)))
+        }
+        assertTrue(MemoryWriter.compress(context))
+        MemoryWriter.clear(context)
+        assertEquals(0, MemoryStore.stats(context).first)
+    }
+
+    @Test
+    fun `清空记忆排在正在进行的归纳写入之后_不会清完又冒出条目`() = runBlocking {
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val writeJob = launch(Dispatchers.Default) {
+            MemoryWriter.write(context) {
+                writing.complete(Unit)
+                release.await()
+                DistillResult.Entry(entry("偏好", "用户喜欢深色模式"))
+            }
+        }
+        writing.await()
+        val clearJob = launch(Dispatchers.Default) { MemoryWriter.clear(context) }
+        delay(200)
+        assertFalse("写入还没完成，clear 必须排队等 MemoryWriter.lock", clearJob.isCompleted)
+        release.complete(Unit)
+        writeJob.join()
+        clearJob.join()
+        assertEquals("clear 之后不能被迟到的 append 写回来", 0, MemoryStore.stats(context).first)
     }
 }

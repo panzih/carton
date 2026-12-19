@@ -16,6 +16,7 @@ import com.aiphone.assistant.ui.LogEntry
 import com.aiphone.assistant.ui.LogKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
@@ -75,6 +76,15 @@ class TaskHost(context: Context) {
     val reviewingState = mutableStateOf(false)
     val lastAgentState = mutableStateOf<Agent?>(null)
     val progressState = mutableStateOf("")
+
+    /**
+     * 任务结束后的收尾协程（记忆归纳 + 下一步建议）。
+     *
+     * 以前是 `scope.launch { ... }` 不留句柄：新任务开始时它还在跑，会跟
+     * 新任务抢 modelHistory / suggestions，还会被新任务的急停连坐（#7）。
+     * 现在由 MainActivity 存下来，下一次新任务开始 / 清空上下文时取消。
+     */
+    var afterTaskJob: Job? = null
 
     /** 定时任务自己的副屏选项；手动任务永远 false */
     val runOnVirtualDisplayState = mutableStateOf(false)

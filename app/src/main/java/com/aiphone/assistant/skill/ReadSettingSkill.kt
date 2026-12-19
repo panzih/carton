@@ -1,6 +1,7 @@
 package com.aiphone.assistant.skill
 
 import android.util.Log
+import com.aiphone.assistant.shell.ShellArgs
 import com.aiphone.assistant.shell.ShizukuBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,6 +75,13 @@ object ReadSettingSkill : Skill {
 
     override suspend fun run(ctx: SkillContext, args: JSONObject?): String =
         withContext(Dispatchers.IO) {
+            // 先解析并校验参数（纯函数，不碰 Shizuku）。namespace/key 会被拼进
+            // `settings get ...` 命令，必须在任何 Shizuku 调用之前挡住注入字符。
+            val namespace = args?.optString("namespace", "").orEmpty().trim().ifEmpty { "global" }
+            val key = args?.optString("key", "").orEmpty().trim()
+            val invalid = validateArgs(namespace, key)
+            if (invalid != null) return@withContext invalid
+
             // ① 前置检查
             val state = ShizukuBridge.state(ctx.context)
             if (state != ShizukuBridge.State.READY) {
@@ -81,16 +89,8 @@ object ReadSettingSkill : Skill {
                     "让用户到「权限」页里启动并授权。"
             }
 
-            // 解析参数
-            val namespace = args?.optString("namespace", "global") ?: "global"
-            val key = args?.optString("key", "") ?: ""
-
-            if (key.isBlank()) {
-                return@withContext "缺少参数：需要传 key（要读哪个设置项）。"
-            }
-
             // ② 跑命令
-            val raw = ShizukuBridge.run(ctx.context, "settings get $namespace $key")
+            val raw = ShizukuBridge.run(ctx.context, "settings get '$namespace' '$key'")
 
             // ③ 处理返回值
             // settings get 读不到时返回字符串 "null"
@@ -113,4 +113,25 @@ object ReadSettingSkill : Skill {
 
             final
         }
+
+    /**
+     * 参数校验（纯函数，不依赖 Android / Shizuku，便于 JVM 单测）。
+     *
+     * namespace 只认 global/system/secure；key 只认 `[A-Za-z0-9_.]+` 并限长。
+     * @return null 表示通过；否则是直接回给模型的中文原因
+     */
+    internal fun validateArgs(namespace: String, key: String): String? {
+        if (!ShellArgs.isValidSettingNamespace(namespace)) {
+            return "「读系统设置」的 namespace 只允许 global/system/secure，" +
+                "收到：${namespace.replace('\n', ' ').take(40)}。未执行任何命令。"
+        }
+        if (key.isEmpty()) {
+            return "缺少参数：需要传 key（要读哪个设置项）。"
+        }
+        if (!ShellArgs.isValidSettingKey(key)) {
+            return "「读系统设置」的 key 格式不对：只允许字母、数字、下划线和点，" +
+                "且不超过 ${ShellArgs.MAX_SETTING_KEY_LENGTH} 个字符。未执行任何命令。"
+        }
+        return null
+    }
 }

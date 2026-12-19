@@ -249,8 +249,12 @@ class ShellService : IShellService.Stub() {
     }
 
     override fun startOnDisplay(component: String, displayId: Int): String = synchronized(this) {
+        // 跨进程入口，不能假设调用方已经校验过：这是 `am start -n` 拼进
+        // `sh -c` 之前的最后一道门。不合法直接返回，绝不 exec。
+        val bad = ShellArgs.validateComponent(component)
+        if (bad != null) return@synchronized "错误：$bad，未执行任何命令。"
         try {
-            exec("am start --display $displayId -n $component")
+            exec("am start --display $displayId -n '$component'")
         } catch (t: Throwable) {
             "启动失败：${t.javaClass.simpleName} ${t.message}"
         }

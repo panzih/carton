@@ -43,6 +43,28 @@ class RiskGateTest {
     private fun tap(label: String, index: Int = 1): Pair<TouchAction, UiNode> =
         TouchAction(kind = TouchKind.TAP, targetIndex = index) to node(label, index)
 
+    private fun inputNode(
+        text: String = "",
+        index: Int = 1,
+        contentDesc: String = "",
+        editable: Boolean = true,
+        isPassword: Boolean = false,
+    ) = UiNode(
+        index = index,
+        className = "EditText",
+        text = text,
+        contentDesc = contentDesc,
+        viewId = "",
+        bounds = Rect(0, 0, 100, 100),
+        clickable = true,
+        longClickable = false,
+        scrollable = false,
+        editable = editable,
+        enabled = true,
+        checked = false,
+        isPassword = isPassword,
+    )
+
     @Test
     fun `支付转账删除发送授权都会命中`() {
         listOf("确认支付", "立即转账", "删除记录", "发送消息", "授权登录").forEach { label ->
@@ -81,7 +103,8 @@ class RiskGateTest {
 
     @Test
     fun `输入 4 到 8 位数字按验证码处理`() {
-        val target = node("验证码", index = 3)
+        // 用中性标签，确保命中的是 OTP 形态而不是「验证码」三个字（#3 后标签也会命中）
+        val target = node("搜索", index = 3)
         val action = TouchAction(kind = TouchKind.INPUT_TEXT, targetIndex = 3, text = "123456")
         assertNotNull(AgentLimits.highRiskReason(action, listOf(target), target))
 
@@ -114,5 +137,122 @@ class RiskGateTest {
         assertNull(RiskReview.parse(""))
         assertTrue(RiskReview.parse("confirm：没空格")?.confirmed == true)
         assertFalse(RiskReview.parse("ABORT")?.confirmed ?: true)
+    }
+
+    @Test
+    fun `INPUT_TEXT 不传 hint 也能从 nodes 认出密码输入框`() {
+        val target = inputNode(text = "密 码", index = 7)
+        val action = TouchAction(kind = TouchKind.INPUT_TEXT, targetIndex = 7, text = "hunter2")
+        assertNotNull("不传 hint 也要靠 nodes 里的标签命中", AgentLimits.highRiskReason(action, listOf(target)))
+    }
+
+    @Test
+    fun `INPUT_TEXT 的敏感标签覆盖四个词（含 contentDesc 和零宽）`() {
+        val cases = listOf("密 码" to "", "验\u200B证码" to "", "" to "卡号", "身份证" to "")
+        cases.forEachIndexed { i, (text, desc) ->
+            val target = inputNode(text = text, index = i + 1, contentDesc = desc)
+            val action = TouchAction(kind = TouchKind.INPUT_TEXT, targetIndex = i + 1, text = "abc")
+            assertNotNull(
+                "应命中：${text.ifBlank { desc }}",
+                AgentLimits.highRiskReason(action, listOf(target)),
+            )
+        }
+    }
+
+    @Test
+    fun `INPUT_TEXT 掩码密码框靠 isPassword 命中`() {
+        val target = inputNode(text = UiNode.PASSWORD_MASK, index = 4, isPassword = true)
+        val action = TouchAction(kind = TouchKind.INPUT_TEXT, targetIndex = 4, text = "hunter2")
+        assertNotNull(
+            "•••• 标签没有敏感词，必须看 isPassword",
+            AgentLimits.highRiskReason(action, listOf(target)),
+        )
+    }
+
+    @Test
+    fun `INPUT_TEXT 未给编号和坐标时回退到 editable 或 isPassword 节点`() {
+        val plain = inputNode(text = "搜索", index = 1)
+        val masked = inputNode(text = UiNode.PASSWORD_MASK, index = 2, isPassword = true)
+        val action = TouchAction(kind = TouchKind.INPUT_TEXT, text = "hunter2")
+        assertNotNull(
+            "没有 index/坐标时通道写当前焦点框或第一个 editable；密码框要覆盖到",
+            AgentLimits.highRiskReason(action, listOf(plain, masked)),
+        )
+    }
+
+    @Test
+    fun `普通输入框里输入普通文字不算高风险`() {
+        val target = inputNode(text = "搜索", index = 2)
+        val action = TouchAction(kind = TouchKind.INPUT_TEXT, targetIndex = 2, text = "hunter2")
+        assertNull(AgentLimits.highRiskReason(action, listOf(target)))
+        // target 为空（nodes 为空）时不崩溃、也不误报
+        assertNull(AgentLimits.highRiskReason(action, emptyList()))
+    }
+
+    @Test
+    fun `INPUT_TEXT 用坐标命中带敏感标签的输入框也命中`() {
+        val target = inputNode(text = "密码", index = 9)
+        val action = TouchAction(kind = TouchKind.INPUT_TEXT, x = 50, y = 50, text = "hunter2")
+        assertNotNull(AgentLimits.highRiskReason(action, listOf(target)))
+    }
+
+    @Test
+    fun `点击有命中节点但所有节点都没有标签时判高风险并带 className bounds`() {
+        val icon = UiNode(
+            index = 5,
+            className = "ImageButton",
+            text = "",
+            contentDesc = "",
+            viewId = "",
+            bounds = Rect(10, 20, 110, 120),
+            clickable = true,
+            longClickable = false,
+            scrollable = false,
+            editable = false,
+            enabled = true,
+            checked = false,
+        )
+        val action = TouchAction(kind = TouchKind.TAP, x = 50, y = 50)
+        val why = AgentLimits.highRiskReason(action, listOf(icon))
+        assertNotNull("无标签控件无法确认语义，应判高风险", why)
+        assertTrue("reason 应带 className：$why", why!!.contains("ImageButton"))
+        assertTrue("reason 应带 bounds：$why", why.contains("10") && why.contains("120"))
+    }
+
+    @Test
+    fun `点击没有命中任何节点时保持 null 不拦副屏坐标点击`() {
+        val action = TouchAction(kind = TouchKind.TAP, x = 999, y = 999)
+        assertNull(AgentLimits.highRiskReason(action, listOf(node("确定"))))
+        assertNull(AgentLimits.highRiskReason(action, emptyList()))
+    }
+
+    @Test
+    fun `多个命中节点里只要有一个有标签就不按无标签处理`() {
+        val labeled = node("好的", 1)
+        val silent = node("", 2)
+        val action = TouchAction(kind = TouchKind.TAP, x = 50, y = 50)
+        assertNull(AgentLimits.highRiskReason(action, listOf(silent, labeled)))
+    }
+
+    @Test
+    fun `OPEN_APP 非空包名返回高风险 reason，空包名返回 null`() {
+        val action = TouchAction(kind = TouchKind.OPEN_APP, packageName = "com.tencent.mm")
+        val why = AgentLimits.highRiskReason(action, emptyList())
+        assertNotNull(why)
+        assertTrue(why!!.contains("com.tencent.mm"))
+        assertNull(
+            AgentLimits.highRiskReason(
+                TouchAction(kind = TouchKind.OPEN_APP, packageName = ""),
+                emptyList(),
+            ),
+        )
+    }
+
+    @Test
+    fun `只有 OPEN_APP 跳过未开启即拦而总是走二次确认`() {
+        assertTrue(AgentLimits.alwaysConfirm(TouchKind.OPEN_APP))
+        assertFalse(AgentLimits.alwaysConfirm(TouchKind.TAP))
+        assertFalse(AgentLimits.alwaysConfirm(TouchKind.INPUT_TEXT))
+        assertFalse(AgentLimits.alwaysConfirm(TouchKind.BROWSER_EVAL))
     }
 }

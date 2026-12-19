@@ -569,7 +569,7 @@ private fun AppRoot(
     //
     // 模型历史一起存：它和界面消息必须是**同一次**写入，否则两边会不一致
     // （见 modelHistory 的说明）
-    LaunchedEffect(logs.size, persistTick, conversation.size, modelHistory, modelFingerprints, contextMemory, contextSkillCatalog, contextModelName) {
+    LaunchedEffect(logs.size, persistTick, conversation.size, modelHistory, modelFingerprints, contextMemory, contextSkillCatalog, contextModelName, isRunning) {
         if (logs.isEmpty() && conversation.size == 0 && modelHistory.isEmpty()) return@LaunchedEffect
         delay(600)
         // 落盘放 IO："不限"档下 conversation.json 能有几百 KB（历史留到 40 万字符），
@@ -593,6 +593,10 @@ private fun AppRoot(
                 promptVersion = AgentPrompt.VERSION,
                 modelName = contextModelName,
                 skillCatalog = contextSkillCatalog,
+                // 任务运行中，内存里的 modelHistory 还是上一趟的值，算出来的 keep
+                // 集合不含本轮 Agent 正在用的图；此时 prune 会把它们删掉再重写
+                // （2026-12-10 审查 #15）。只有任务结束时才清理无人引用的旧图。
+                allowPrune = !isRunning,
             )
         }
     }
@@ -679,6 +683,10 @@ private fun AppRoot(
      */
     fun clearContextWithMarker(reason: String) {
         val had = conversation.size
+        // 旧上下文都不要了：上一趟未跑完的收尾也取消，免得它把一条
+        // 「（记忆）…」追加进刚清空的 modelHistory。
+        host.afterTaskJob?.cancel()
+        host.afterTaskJob = null
         conversation.clear()
         logs.clear()
         // 模型那一侧也要归零，否则"新开一段上下文"只是界面上新开了
@@ -909,15 +917,28 @@ private fun AppRoot(
         agent: Agent,
         settings: AppSettings,
         appContext: android.content.Context,
+        shouldAbort: () -> Boolean,
     ) {
         if (!settings.memoryEnabled) return
 
         val logId = addLog(LogKind.THOUGHT, "正在总结记忆…", "记忆").id
-        val outcome = MemoryWriter.write(appContext) { existing ->
-            // 归纳调用抛异常也要落成"未写入"，让用户和日志都能看到原因
-            runCatching { agent.summarizeMemory(existing) }.getOrElse { e ->
-                DistillResult.GaveUp("归纳调用抛异常：${e.javaClass.simpleName}: ${e.message}")
+        val outcome = try {
+            MemoryWriter.write(appContext) { existing ->
+                // 归纳调用抛异常也要落成"未写入"，让用户和日志都能看到原因；
+                // 但取消（新任务开始时 cancel 上一趟收尾）必须原样抛出去，
+                // 不能被 runCatching 吞成「未写入」。
+                try {
+                    agent.summarizeMemory(existing, shouldAbort)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    DistillResult.GaveUp("归纳调用抛异常：${e.javaClass.simpleName}: ${e.message}")
+                }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // 被新任务取代：把「正在总结记忆…」改成明确的终止状态再退出。
+            updateLog(logId, "记忆总结已取消（有新任务开始）", LogKind.THOUGHT, "记忆")
+            throw e
         }
         val text = when (outcome) {
             is MemoryWriter.Outcome.Written -> "记忆总结完成：${outcome.title}"
@@ -941,6 +962,12 @@ private fun AppRoot(
                 ChatTurn.ASSISTANT,
                 "（记忆）${outcome.title}\n\n${outcome.body}".trim(),
             )
+            // 这条 assistant 回合没经过 chat() 就追加进了历史：同步刷新指纹链，
+            // 否则下一次任务的第一请求会比 modelFingerprints 多出它，前缀自查
+            // 会误报「从第 N 条起分叉」（2026-12-10 审查 #8）。
+            agent.fingerprintChainFor(modelHistory).takeIf { it.isNotEmpty() }?.let {
+                modelFingerprints = it
+            }
         }
         // 无论成败都记一笔。记忆写不进去是用户看得见的事，必须留下可追查的痕迹。
         // **要用 afterTask**：任务级 logger 在 `agent.run` 返回时就 close 了。
@@ -1124,7 +1151,11 @@ private fun AppRoot(
         // 写回共享状态：**不能只在这里存一次** —— 上面那个 600ms 防抖的
         // 自动保存读的也是这个变量，不同步的话它会把旧值（空的）盖回来
         modelHistory = finalHistory
-        modelFingerprints = llm.fingerprintChain()
+        // 用「系统提示词 + 完整历史」重算指纹链，把刚写回的 assistant 收尾
+        // 回复也纳入基准：它虽不在上一次请求里，却在下一次历史里；之后记忆
+        // 归纳再追加 assistant 时也要用同一口径刷新（#8）。system 还没定型的
+        // 极早失败仍沿用 llm 自己的链。
+        modelFingerprints = agent.fingerprintChainFor(finalHistory).ifEmpty { llm.fingerprintChain() }
 
         // 任务收尾后的两次追加调用：归纳记忆、问下一步建议。
         //
@@ -1136,10 +1167,29 @@ private fun AppRoot(
         // 串行而不是并发：两次请求同时打同一个上游，免费车道很容易被限流。
         // 失败一律静默（记忆会显示「未写入：…」，建议直接不显示），
         // 它们是锦上添花，不该因为一次网络抖动打扰用户。
-        scope.launch {
-            summarizeMemory(agent, settings, context.applicationContext)
+        // 收尾两次调用只认**本趟任务**结束那一刻的停止快照，不再读全局
+        // isStopped() —— 否则用户在新任务 B 里按急停，会把任务 A 还没跑完的
+        // 归纳/建议一起掀掉（2026-12-10 审查 #7）。
+        val stoppedAtEnd = stopRequested || OverlayBus.stopRequested
 
-            val r = runCatching { agent.suggestNext() }.getOrNull()
+        // 收尾协程必须能被跟踪：下一次新任务开始时 submit() 会取消它，
+        // 不再与下一趟任务并发抢 modelHistory / suggestions。
+        host.afterTaskJob?.cancel()
+        host.afterTaskJob = scope.launch {
+            summarizeMemory(
+                agent,
+                settings,
+                context.applicationContext,
+                shouldAbort = { stoppedAtEnd },
+            )
+
+            val r = try {
+                agent.suggestNext(shouldAbort = { stoppedAtEnd })
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                null
+            }
             val got = (r as? LlmResult.Ok)?.text?.let { SuggestionProvider.parse(it) }.orEmpty()
             // 期间又开了新任务就别再贴旧建议（submit 里已经清空过）
             if (!isRunning) suggestions = got
@@ -1362,6 +1412,12 @@ private fun AppRoot(
         // 这一段是不是"新开的"：刚清过、或者本来就是空的
         val freshContext = conversation.size == 0
 
+        // 新任务真的开始了：上一趟可能还在跑收尾（记忆归纳 / 下一步建议）。
+        // 先取消它，否则它会把旧任务的「（记忆）」追加进这一趟的 modelHistory，
+        // 或和新任务抢 suggestions，还会被本趟的急停连坐（2026-12-10 审查 #7）。
+        host.afterTaskJob?.cancel()
+        host.afterTaskJob = null
+
         // 系统提示词里的记忆快照。
         //   - 新开一段上下文：从记忆文件里读**当前**内容，并把它固定下来
         //   - 接着上一段：沿用当初那一份，**不重新读**
@@ -1577,7 +1633,9 @@ private fun AppRoot(
     /** 压缩记忆：只保留最近的一部分，去掉重复。 */
     fun compressMemory() {
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { MemoryStore.compress(context) }
+            // 走 MemoryWriter 的锁（#9）：否则可能和正在进行的 append→compact
+            // 同时写同一个 memory.md.tmp，后写的覆盖先写的或 Files.move 抛异常。
+            val ok = MemoryWriter.compress(context)
             refreshStats()
             toast = context.getString(
                 if (ok) R.string.settings_memory_compress_done
@@ -1589,7 +1647,9 @@ private fun AppRoot(
     /** 清空记忆文件。当前上下文里的快照不动 —— 动了会让缓存前缀整段失效。 */
     fun clearMemory() {
         scope.launch {
-            withContext(Dispatchers.IO) { MemoryStore.clear(context) }
+            // 同 [compressMemory]：排在写入队列里，避免 clear 落在 append 的
+            // read→appendText 之间，清空后又被迟到的写入复活（#9）。
+            MemoryWriter.clear(context)
             refreshStats()
             toast = context.getString(R.string.settings_memory_cleared)
         }

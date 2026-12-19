@@ -46,6 +46,21 @@ class SuggestionParseTest {
     }
 
     @Test
+    fun `无带标点或破折号也只当没有建议`() {
+        listOf("无。", "无 —— 看不出方向", "无，这次只是简单验证").forEach {
+            assertTrue(
+                "「$it」应判为无建议，实际=${SuggestionProvider.parse(it)}",
+                SuggestionProvider.parse(it).isEmpty(),
+            )
+        }
+        // 真正以「无」开头的建议不能被误杀
+        assertEquals(
+            listOf("无法打开设置时怎么办"),
+            SuggestionProvider.parse("无法打开设置时怎么办"),
+        )
+    }
+
+    @Test
     fun `空回复不给建议`() {
         assertTrue(SuggestionProvider.parse("   \n  ").isEmpty())
     }
